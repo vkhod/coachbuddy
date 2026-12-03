@@ -25,7 +25,9 @@ import (
 type Store interface {
 	Ping(ctx context.Context) map[string]error
 
-	CreateCoach(ctx context.Context, email, password, displayName, boxName string, defaultDuration int) (*models.Coach, error)
+	// RegisterCoach redeems a single-use invite code and creates the coach
+	// (store.ErrInviteInvalid for a code that is unknown, used, revoked or expired).
+	RegisterCoach(ctx context.Context, inviteCode, email, password, displayName, boxName string, defaultDuration int) (*models.Coach, error)
 	AuthenticateCoach(ctx context.Context, email, password string) (*models.Coach, error)
 	GetCoach(ctx context.Context, coachID string) (*models.Coach, error)
 	UpdateCoachProfile(ctx context.Context, coachID, displayName, boxName string, defaultDuration int) (*models.Coach, error)
@@ -177,8 +179,11 @@ func (h *APIHandler) pingMCPRust(ctx context.Context) error {
 
 // --- Auth Endpoints ---
 
+// Register is invite-only sign-up (Phase 5 step 2). Codes are created on the
+// server with "gateway invite create"; there is no route that makes one.
 func (h *APIHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		InviteCode              string `json:"inviteCode"`
 		Email                   string `json:"email"`
 		Password                string `json:"password"`
 		DisplayName             string `json:"displayName"`
@@ -189,11 +194,18 @@ func (h *APIHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
+	if strings.TrimSpace(req.InviteCode) == "" {
+		writeError(w, http.StatusBadRequest, "an invite code is required to create an account")
+		return
+	}
 	if req.DisplayName == "" {
 		req.DisplayName = "Coach"
 	}
-	coach, err := h.Store.CreateCoach(r.Context(), req.Email, req.Password, req.DisplayName, req.BoxName, req.DefaultClassDurationMin)
+	coach, err := h.Store.RegisterCoach(r.Context(), req.InviteCode, req.Email, req.Password, req.DisplayName, req.BoxName, req.DefaultClassDurationMin)
 	switch {
+	case errors.Is(err, store.ErrInviteInvalid):
+		writeError(w, http.StatusForbidden, err.Error())
+		return
 	case errors.Is(err, store.ErrEmailTaken):
 		writeError(w, http.StatusConflict, err.Error())
 		return

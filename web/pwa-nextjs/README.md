@@ -18,7 +18,7 @@ Every plan comes from the agents with the coach's own key. When the gateway or a
 - **History (`/history`)**: plans by date, with search.
 - **Settings (`/settings`)**: profile and default class length, the AI key (stored encrypted by the gateway, shown masked), and **Model**: one model for all agents, or one per agent under Advanced (Board, Warm-up, Scaling, Injuries, Timeline). Only providers with a saved key are offered, and Board only offers models that read images. **Agent runs** (`/settings/runs`) lists what ran for each revision.
 - **Share (`/s/[code]`)**: the public page behind a share link or QR code. The athlete view has the WOD, the tiers and the timeline; the coach view adds the warm-up, today's athletes, injuries and cues. The gateway decides what is in each view.
-- **Sign in (`/login`)** and **first key (`/welcome`)**.
+- **Sign in (`/login`)**, with invite-only "Create account" (`/login?invite=<code>` fills the code in), and **first key (`/welcome`)**.
 
 ## Branding
 

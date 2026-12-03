@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -13,8 +15,11 @@ import (
 	"github.com/coachbuddy/gateway-go/internal/auth"
 	"github.com/coachbuddy/gateway-go/internal/crypto"
 	"github.com/coachbuddy/gateway-go/internal/handlers"
+	"github.com/coachbuddy/gateway-go/internal/invites"
+	"github.com/coachbuddy/gateway-go/internal/migrations"
 	"github.com/coachbuddy/gateway-go/internal/modelcatalog"
 	"github.com/coachbuddy/gateway-go/internal/store"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func corsMiddleware(next http.Handler) http.Handler {
@@ -47,7 +52,42 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
+// runInviteCommand handles "gateway invite ...", the only way to create
+// sign-up codes (Phase 5 step 2). It needs Postgres only, and brings the
+// schema up to date first, like the server does.
+func runInviteCommand(args []string) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "help" {
+		fmt.Fprint(os.Stderr, invites.Usage)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, requireEnv("POSTGRES_DSN"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "postgres: %v\n", err)
+		return 1
+	}
+	defer pool.Close()
+	if err := migrations.Up(ctx, pool); err != nil {
+		fmt.Fprintf(os.Stderr, "postgres: %v\n", err)
+		return 1
+	}
+	if err := invites.Run(ctx, pool, args, os.Stdout); err != nil {
+		if errors.Is(err, invites.ErrUsage) {
+			fmt.Fprint(os.Stderr, invites.Usage)
+			return 2
+		}
+		fmt.Fprintf(os.Stderr, "invite: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "invite" {
+		os.Exit(runInviteCommand(os.Args[2:]))
+	}
+
 	port := envOrDefault("GATEWAY_PORT", "8080")
 	jwtSecret := requireEnv("JWT_SECRET")
 	masterKeyHex := requireEnv("MASTER_ENCRYPTION_KEY_HEX")

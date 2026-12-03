@@ -12,12 +12,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/coachbuddy/gateway-go/internal/migrations"
 	"strings"
 	"time"
 
 	"github.com/coachbuddy/gateway-go/internal/auth"
 	"github.com/coachbuddy/gateway-go/internal/crypto"
+	"github.com/coachbuddy/gateway-go/internal/invites"
+	"github.com/coachbuddy/gateway-go/internal/migrations"
 	"github.com/coachbuddy/gateway-go/internal/modelcatalog"
 	"github.com/coachbuddy/gateway-go/internal/models"
 	"github.com/google/uuid"
@@ -201,7 +202,37 @@ func isInvalidUUID(err error) bool {
 
 // --- Coaches ---
 
-func (ds *DataStore) CreateCoach(ctx context.Context, email, password, displayName, boxName string, defaultDuration int) (*models.Coach, error) {
+// ErrInviteInvalid is returned by RegisterCoach for a code that is unknown,
+// used, revoked or expired.
+var ErrInviteInvalid = invites.ErrInvalid
+
+// RegisterCoach is sign-up: it redeems the invite code and creates the coach in
+// one transaction. The code is checked before the email, so without a valid
+// code the answer is the same whether or not the email has an account. If the
+// coach cannot be created (email taken, bad input), the code stays open.
+func (ds *DataStore) RegisterCoach(ctx context.Context, inviteCode, email, password, displayName, boxName string, defaultDuration int) (*models.Coach, error) {
+	tx, err := ds.pg.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("register coach: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	id := uuid.NewString()
+	if err := invites.Redeem(ctx, tx, inviteCode, id); err != nil {
+		return nil, err
+	}
+	c, err := createCoach(ctx, tx, id, email, password, displayName, boxName, defaultDuration)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("register coach: %w", err)
+	}
+	return c, nil
+}
+
+// createCoach inserts a coach without an invite. Only RegisterCoach and the
+// store tests call it; it is not exported, so nothing else can skip the invite.
+func createCoach(ctx context.Context, db invites.DB, id, email, password, displayName, boxName string, defaultDuration int) (*models.Coach, error) {
 	emailClean := strings.ToLower(strings.TrimSpace(email))
 	if emailClean == "" || password == "" {
 		return nil, fmt.Errorf("%w: email and password are required", ErrInvalidInput)
@@ -223,11 +254,11 @@ func (ds *DataStore) CreateCoach(ctx context.Context, email, password, displayNa
 		BoxName:                 boxName,
 		DefaultClassDurationMin: defaultDuration,
 	}
-	err = ds.pg.QueryRow(ctx, `
+	err = db.QueryRow(ctx, `
 		INSERT INTO coaches (id, email, password_hash, display_name, box_name, default_class_duration_min)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at
-	`, uuid.NewString(), c.Email, c.PasswordHash, c.DisplayName, c.BoxName, c.DefaultClassDurationMin).Scan(&c.ID, &c.CreatedAt)
+	`, id, c.Email, c.PasswordHash, c.DisplayName, c.BoxName, c.DefaultClassDurationMin).Scan(&c.ID, &c.CreatedAt)
 	if isUniqueViolation(err) {
 		return nil, ErrEmailTaken
 	}

@@ -76,6 +76,7 @@ export const login = (email: string, password: string) =>
   request<AuthResponse>("/api/v1/auth/login", { method: "POST", body: { email, password }, auth: false });
 
 export const register = (body: {
+  inviteCode: string;
   email: string;
   password: string;
   displayName: string;

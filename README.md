@@ -32,7 +32,7 @@ docker compose -f compose.yml -f compose.dev.yml up --build
 - **Python Google ADK Service**: http://localhost:8081/health
 - **Rust MCP Server**: http://localhost:8082/health
 
-Sign up in the app, then add a Gemini, OpenAI or Anthropic key on the welcome screen; plans use it. To run the app under a box's name and logo, see [config/branding/README.md](config/branding/README.md).
+Sign-up is invite only. Make a code with `docker compose exec gateway-go /app/gateway invite create`, open http://localhost:3000/login?invite=<code> and create the account, then add a Gemini, OpenAI or Anthropic key on the welcome screen; plans use it (more in [services/gateway-go/README.md](services/gateway-go/README.md#invite-codes)). To run the app under a box's name and logo, see [config/branding/README.md](config/branding/README.md).
 
 ### Option B: Running a Single Service on the Host
 Services need their settings from the environment (see `.env.example`); there are no default secrets. The databases come from Option A. The gateway creates and updates the Postgres tables itself when it starts (`services/gateway-go/internal/migrations/`).
