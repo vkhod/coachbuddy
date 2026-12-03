@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestTokenManager_GenerateAndValidate(t *testing.T) {
@@ -32,13 +35,17 @@ func TestTokenManager_Middleware_RejectsInvalidToken(t *testing.T) {
 	}))
 
 	req := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
-	req.Header.Set("Authorization", "Bearer invalid-tampered-token")
+	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: "invalid-tampered-token"})
 	rr := httptest.NewRecorder()
 
 	handler.ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusUnauthorized {
 		t.Errorf("expected status 401 Unauthorized for bad token, got %d", rr.Code)
+	}
+	// The bad cookie is cleared, so the browser stops sending it.
+	if c := cookieFrom(rr); c == nil || c.MaxAge >= 0 {
+		t.Errorf("a bad session cookie should be cleared, got %+v", c)
 	}
 }
 
@@ -77,4 +84,112 @@ func mustTokenManager(t *testing.T) *TokenManager {
 		t.Fatalf("NewTokenManager: %v", err)
 	}
 	return tm
+}
+
+func cookieFrom(rr *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == SessionCookie {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestStartSession_CookieAttributes(t *testing.T) {
+	tm := mustTokenManager(t)
+	rr := httptest.NewRecorder()
+	if err := tm.StartSession(rr, "coach-1", "c@box.com"); err != nil {
+		t.Fatal(err)
+	}
+	c := cookieFrom(rr)
+	if c == nil {
+		t.Fatal("no session cookie set")
+	}
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" {
+		t.Errorf("cookie must be HttpOnly, Secure, SameSite=Strict, Path=/ and host-only: %+v", c)
+	}
+	if c.MaxAge != int(SessionTTL.Seconds()) {
+		t.Errorf("MaxAge %d, want %d", c.MaxAge, int(SessionTTL.Seconds()))
+	}
+	if claims, err := tm.ValidateToken(c.Value); err != nil || claims.CoachID != "coach-1" {
+		t.Errorf("cookie value is not a valid token: %v, %v", claims, err)
+	}
+}
+
+// The old ways of sending the token are refused since Phase 5 step 3.
+func TestMiddleware_CookieOnly(t *testing.T) {
+	tm := mustTokenManager(t)
+	token, _ := tm.GenerateToken("coach-1", "c@box.com")
+	var got string
+	handler := tm.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = GetCoachID(r.Context())
+	}))
+
+	bearer := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+	bearer.Header.Set("Authorization", "Bearer "+token)
+	query := httptest.NewRequest("GET", "/api/v1/plans/p/events?token="+token, nil)
+	for name, req := range map[string]*http.Request{"bearer header": bearer, "token query": query} {
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("%s: want 401, got %d", name, rr.Code)
+		}
+	}
+
+	req := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: token})
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || got != "coach-1" {
+		t.Fatalf("cookie: want 200 for coach-1, got %d %q", rr.Code, got)
+	}
+	if cookieFrom(rr) != nil {
+		t.Error("a fresh session must not be renewed on every request")
+	}
+}
+
+func TestMiddleware_RenewsAnOldSession(t *testing.T) {
+	tm := mustTokenManager(t)
+	old := jwt.NewWithClaims(jwt.SigningMethodHS256, &Claims{
+		CoachID: "coach-1",
+		Email:   "c@box.com",
+		RegisteredClaims: jwt.RegisteredClaims{
+			IssuedAt:  jwt.NewNumericDate(time.Now().Add(-RenewAfter - time.Minute)),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	})
+	token, err := old.SignedString(tm.secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := tm.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	req := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: token})
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	c := cookieFrom(rr)
+	if rr.Code != http.StatusOK || c == nil || c.Value == token || c.MaxAge != int(SessionTTL.Seconds()) {
+		t.Fatalf("want 200 with a renewed cookie, got %d %+v", rr.Code, c)
+	}
+	claims, err := tm.ValidateToken(c.Value)
+	if err != nil || time.Until(claims.ExpiresAt.Time) < SessionTTL-time.Minute {
+		t.Errorf("renewed token should last a full SessionTTL: %v, %v", claims, err)
+	}
+
+	// An expired token is refused, not renewed.
+	expired := jwt.NewWithClaims(jwt.SigningMethodHS256, &Claims{
+		CoachID: "coach-1",
+		RegisteredClaims: jwt.RegisteredClaims{
+			IssuedAt:  jwt.NewNumericDate(time.Now().Add(-8 * 24 * time.Hour)),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
+		},
+	})
+	token, _ = expired.SignedString(tm.secret)
+	req = httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: token})
+	rr = httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Errorf("expired: want 401, got %d", rr.Code)
+	}
 }

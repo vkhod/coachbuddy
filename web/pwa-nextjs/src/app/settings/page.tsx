@@ -9,9 +9,8 @@ import { useBrand } from "@/components/Brand";
 import { KeyForm } from "@/components/KeyForm";
 import { ModelSettings } from "@/components/ModelSettings";
 import { BackHeader, ClassLength, ErrorNote, Screen } from "@/components/ui";
-import { ApiError, deleteKey, listKeys, listModels, updateProfile } from "@/lib/api";
+import { ApiError, deleteKey, listKeys, listModels, logout, updateProfile } from "@/lib/api";
 import type { ApiKey, ModelCatalog } from "@/lib/gateway-types";
-import { clearToken } from "@/lib/session";
 import { dropKeptPages } from "@/components/ServiceWorker";
 import { clearOffline } from "@/lib/offline";
 import { useCoach } from "@/lib/useCoach";
@@ -41,6 +40,26 @@ export default function SettingsPage() {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [replacing, setReplacing] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  // The cookie can only be dropped by the gateway, so signing out needs a
+  // connection. Offline, nothing is cleared: clearing the saved plans while
+  // the session stays would leave the coach signed in with nothing to read.
+  async function signOut() {
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await logout();
+    } catch (e) {
+      setSignOutError(e instanceof ApiError && e.status === 0 ? "Signing out needs a connection." : msg(e));
+      setSigningOut(false);
+      return;
+    }
+    dropKeptPages();
+    await clearOffline();
+    router.replace("/login");
+  }
 
   useEffect(() => {
     if (!coach) return;
@@ -162,17 +181,14 @@ export default function SettingsPage() {
         )}
 
         <div className="min-h-8 flex-1" />
+        {signOutError && <ErrorNote message={signOutError} />}
         <button
           type="button"
-          onClick={() => {
-            clearToken();
-            dropKeptPages();
-            void clearOffline();
-            router.replace("/login");
-          }}
+          disabled={signingOut}
+          onClick={() => void signOut()}
           className="head tap mt-6 h-12 w-full rounded-sm border border-ink bg-transparent text-lg text-ink"
         >
-          Sign out
+          {signingOut ? "Signing out" : "Sign out"}
         </button>
       </main>
     </Screen>

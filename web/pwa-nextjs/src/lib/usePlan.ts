@@ -88,7 +88,7 @@ export function usePlan(planId: string) {
     };
     let source: EventSource | null = null;
     try {
-      source = new EventSource(planEventsUrl(planId));
+      source = new EventSource(planEventsUrl(planId), { withCredentials: true });
     } catch {
       startPolling();
     }

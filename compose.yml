@@ -113,6 +113,9 @@ services:
       AGENTS_SERVICE_URL: http://agents-python:8081
       MCP_RUST_URL: http://mcp-rust:8082
       PUBLIC_SHARE_BASE_URL: ${PUBLIC_SHARE_BASE_URL:-http://localhost:3000/s}
+      # The web app's address as the browser sees it; the only origin allowed to
+      # call the gateway with the session cookie.
+      PUBLIC_WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:-http://localhost:3000}
       MODELS_FILE: ${MODELS_FILE:-}
     depends_on:
       postgres:

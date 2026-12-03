@@ -15,7 +15,6 @@ import type {
   ModelCatalog,
   ShareLink,
 } from "./gateway-types";
-import { clearToken, getToken } from "./session";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/$/, "");
 
@@ -33,10 +32,6 @@ type Options = { method?: string; body?: unknown; auth?: boolean };
 async function request<T>(path: string, { method = "GET", body, auth = true }: Options = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (auth) {
-    const token = getToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -44,6 +39,8 @@ async function request<T>(path: string, { method = "GET", body, auth = true }: O
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
+      // The session cookie (httpOnly, set by the gateway) goes with every call.
+      credentials: "include",
     });
   } catch {
     throw new ApiError(0, "Could not reach the server. Check the connection and try again.");
@@ -59,7 +56,6 @@ async function request<T>(path: string, { method = "GET", body, auth = true }: O
     const body = data as { error?: unknown } | null;
     const reason = typeof body?.error === "string" && body.error ? body.error : `The server answered ${res.status}.`;
     if (res.status === 401 && auth) {
-      clearToken();
       if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
         const next = encodeURIComponent(window.location.pathname);
         window.location.assign(`/login?next=${next}`);
@@ -83,6 +79,9 @@ export const register = (body: {
   boxName: string;
   defaultClassDurationMin: number;
 }) => request<AuthResponse>("/api/v1/auth/register", { method: "POST", body, auth: false });
+
+/** Ends the session: the gateway drops the cookie. Needs a connection. */
+export const logout = () => request<unknown>("/api/v1/auth/logout", { method: "POST", auth: false });
 
 export const getMe = () => request<{ coach: Coach }>("/api/v1/auth/me").then((r) => r.coach);
 
@@ -126,11 +125,10 @@ export const deletePlan = (id: string) => request<unknown>(`/api/v1/plans/${id}`
 export const listRevisions = (id: string) =>
   request<{ current: number; revisions: PlanRevision[] }>(`/api/v1/plans/${id}/revisions`);
 
-/** SSE URL for a plan's events. EventSource cannot send headers, so the token
- * goes in the query until Phase 5 moves it to a cookie. */
+/** SSE URL for a plan's events. Open it with `{ withCredentials: true }` so the
+ * session cookie is sent; nothing secret is in the URL. */
 export function planEventsUrl(id: string): string {
-  const token = getToken() ?? "";
-  return `${API_BASE}/api/v1/plans/${id}/events?token=${encodeURIComponent(token)}`;
+  return `${API_BASE}/api/v1/plans/${id}/events`;
 }
 
 // --- Sharing ---

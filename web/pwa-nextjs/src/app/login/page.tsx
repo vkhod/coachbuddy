@@ -8,7 +8,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 import { AppHeader, ErrorNote, Screen } from "@/components/ui";
 import { ApiError, login, register } from "@/lib/api";
-import { setToken } from "@/lib/session";
 
 function safeNext(next: string | null): string {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
@@ -33,11 +32,10 @@ function LoginForm() {
     setError(null);
     try {
       if (mode === "signin") {
-        const res = await login(email.trim(), password);
-        setToken(res.token);
+        await login(email.trim(), password);
         router.replace(safeNext(params.get("next")));
       } else {
-        const res = await register({
+        await register({
           inviteCode: invite.trim(),
           email: email.trim(),
           password,
@@ -45,7 +43,6 @@ function LoginForm() {
           boxName: box.trim(),
           defaultClassDurationMin: 60,
         });
-        setToken(res.token);
         router.replace("/welcome");
       }
     } catch (err) {
