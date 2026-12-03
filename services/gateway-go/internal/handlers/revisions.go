@@ -180,8 +180,12 @@ func (h *APIHandler) RegenerateSection(w http.ResponseWriter, r *http.Request) {
 	}
 	coachID := auth.GetCoachID(r.Context())
 	// A change on the lent key is not counted against the monthly plans
-	// (Phase 5 step 5); the hourly limit in step 6 bounds changes.
+	// (Phase 5 step 5); the hourly build limit (step 6) counts them.
 	routing, _, ok := h.resolveRouting(w, r, coachID, "changing a plan")
+	if !ok {
+		return
+	}
+	giveBackSlot, ok := h.takeBuildSlot(w, r, coachID)
 	if !ok {
 		return
 	}
@@ -194,6 +198,7 @@ func (h *APIHandler) RegenerateSection(w http.ResponseWriter, r *http.Request) {
 	next["sectionStatus"].(map[string]interface{})[section] = map[string]interface{}{"state": "pending"}
 	next["updatedAt"] = nowString()
 	if err := h.Store.AdvancePlan(r.Context(), planID, from, next); err != nil {
+		giveBackSlot()
 		writeAdvanceError(w, err)
 		return
 	}
