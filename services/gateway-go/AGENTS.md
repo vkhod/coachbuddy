@@ -9,6 +9,7 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
 - `cmd/gateway/main.go`: Entry point, HTTP server configuration, route registration, and CORS middleware.
 - `internal/auth/`: JWT (`HS256`) token generation, verification, and auth middleware.
 - `internal/crypto/`: `Vault` implementation (`vault.go`, `vault_test.go`) performing AES-256-GCM envelope encryption/decryption and key masking.
+- `internal/invites/`: invite codes for sign-up (Phase 5 step 2) and the `gateway invite` command (`cli.go`). Codes are 16 characters of Crockford base32, shown as `XXXX-XXXX-XXXX-XXXX`; only their SHA-256 is stored (`invite_codes`). `Normalize` ignores case, spaces and dashes and reads O, I, L as 0, 1, 1.
 - `internal/handlers/`: HTTP handlers. `handlers.go`: health, auth, BYOK vault and routing settings (`PUT /api/v1/settings/agents` saves only the roles it names; an empty `modelIdentifier` clears that role, which then follows `global`), `GET /api/v1/settings/runs` (the coach's latest `agent_runs`, newest first, with the WOD title; `?limit=` 1 to 50), the mcp-rust QR call. `plans.go`: asynchronous plan generation, plan read/list/delete, the SSE stream. `revisions.go`: section regeneration, the revision list, reading and restoring a revision. `share.go`: share links and the athlete and coach views (`/api/v1/share/{code}`).
 - `internal/contract/`: generated from `schema/` by `scripts/gen-schema` (do not edit); `contract_test.go` checks the shared examples.
 - `internal/migrations/`: the Postgres schema as numbered goose migrations (`00001_initial.sql`, ...), embedded in the binary. `store.Open` applies the missing ones at start, under a Postgres session lock, and fails if one fails. Add a change as the next numbered file with `-- +goose Up` and `-- +goose Down`; never edit a merged file. There is no `init.sql` (removed in Phase 5 step 1).
@@ -48,6 +49,10 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
    - Ensure SSE endpoints set `Content-Type: text/event-stream`, `Cache-Control: no-cache`, and flush via `http.Flusher` on each event.
 6. **Share links**:
    - Both views are built by copying named fields (`share.go`), so a new plan field stays private until added there on purpose. `input` (comment, screenshot reference), section errors and agent runs are never shared. The athlete view has the WOD, the tiers and the timeline; the coach view adds the warm-up, `today`, injuries, cues, details and timeline warnings. A new link is the athlete view unless the request says `{"includeCoachNotes": true}`.
+7. **Invite-only sign-up (Phase 5 step 2)**:
+   - `POST /api/v1/auth/register` needs `inviteCode`: 400 without one, 403 for a code that is unknown, used, revoked or expired (one message for all four). `store.RegisterCoach` redeems the code and creates the coach in one transaction; the code is checked before the email, so without a valid code the answer does not say whether an email has an account, and a sign-up that fails afterwards (email taken) leaves the code open. `invite_codes.used_by` is a deferred foreign key for that order.
+   - The only way to make a code is the command, run where the gateway runs: `gateway invite create [-days N] [-count N] [-note TEXT]`, `gateway invite list`, `gateway invite revoke CODE|ID`. It needs `POSTGRES_DSN` only and applies the migrations first. There is no HTTP route that creates, lists or revokes codes; do not add one.
+   - Coaches are created only through `RegisterCoach`; `createCoach` is unexported so nothing else can skip the invite.
 
 ---
 
@@ -66,4 +71,9 @@ GATEWAY_TEST_REDIS_URL='redis://...' go test ./internal/store/
 
 # Start the gateway locally on :8080
 go run ./cmd/gateway
+
+# Sign-up codes (POSTGRES_DSN set); in Docker Compose:
+#   docker compose exec gateway-go /app/gateway invite create -note "for Dana"
+go run ./cmd/gateway invite create -days 7 -note "for Dana"
+go run ./cmd/gateway invite list
 ```

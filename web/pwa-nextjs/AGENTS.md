@@ -13,7 +13,7 @@ This directory contains `pwa-nextjs` (`:3000`), the TypeScript + Next.js 16 (App
   - `/history` plans by date, with search.
   - `/settings` profile, AI key, model (per-agent models under Advanced), sign out; `/settings/runs` the agent runs (what ran for each revision). Keys, models and runs appear only in Settings.
   - `/s/[code]` public share page; shows only what the gateway's share view returns.
-  - `/login`, `/welcome` sign in or create an account; add the first AI key.
+  - `/login`, `/welcome` sign in or create an account with an invite code (`/login?invite=<code>` opens "Create account" with it filled in; codes come from `gateway invite create`); add the first AI key.
 - `src/components/`: `PlanView.tsx` (timeline, warm-up, parts, athletes today, failed sections), `ChangeSheet.tsx` (the fixed chips add text to the instruction; only the instruction is sent), `ShareSheet.tsx`, `KeyForm.tsx`, `ModelSettings.tsx` (model for all agents and per agent; only providers with a key), `ui.tsx` (headers, icons, class length, error note).
 - `src/lib/api.ts`: the gateway client. It throws `ApiError` with the gateway's reason; it never builds anything locally.
 - `src/lib/plan.ts`: read-only helpers over the contract `Plan` (labels, tier order, today and injury rows).

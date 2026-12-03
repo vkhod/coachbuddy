@@ -1,7 +1,8 @@
 "use client";
 
-// Sign in, or create an account. Not in the Phase 1 mockups (Welcome assumes an
-// accepted invite); invite-only sign-up replaces "Create account" in Phase 5.
+// Sign in, or create an account with an invite code (Phase 5 step 2). Codes
+// are made on the server with "gateway invite create". A link such as
+// /login?invite=7KQ2-M9XD-4TRB-HC0W opens "Create account" with the code filled in.
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
@@ -16,7 +17,9 @@ function safeNext(next: string | null): string {
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const [mode, setMode] = useState<"signin" | "create">("signin");
+  const invited = params.get("invite")?.trim() ?? "";
+  const [mode, setMode] = useState<"signin" | "create">(invited ? "create" : "signin");
+  const [invite, setInvite] = useState(invited);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -35,6 +38,7 @@ function LoginForm() {
         router.replace(safeNext(params.get("next")));
       } else {
         const res = await register({
+          inviteCode: invite.trim(),
           email: email.trim(),
           password,
           displayName: name.trim() || "Coach",
@@ -55,6 +59,25 @@ function LoginForm() {
     <main className="flex flex-1 flex-col px-4 py-[22px]">
       <h1 className="head m-0 text-[40px] leading-[0.95]">{creating ? "Create account" : "Sign in"}</h1>
       <form onSubmit={submit} className="mt-4 flex flex-col gap-4 border-t-2 border-ink pt-4">
+        {creating && (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="invite" className="head text-lg">Invite code</label>
+            <input
+              id="invite"
+              required
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              aria-describedby="invite-hint"
+              value={invite}
+              onChange={(e) => setInvite(e.target.value)}
+              className="field uppercase tracking-wide"
+            />
+            <p id="invite-hint" className="m-0 text-[15px] text-sub">
+              Sign-up is by invite only. Ask the person who runs this app for a code.
+            </p>
+          </div>
+        )}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="email" className="head text-lg">Email</label>
           <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="field" />
@@ -97,7 +120,7 @@ function LoginForm() {
         }}
         className="lnk tap mt-4 self-start bg-transparent p-0 text-[15px] text-ink"
       >
-        {creating ? "I have an account: sign in" : "New coach? Create an account"}
+        {creating ? "I have an account: sign in" : "Have an invite code? Create an account"}
       </button>
     </main>
   );

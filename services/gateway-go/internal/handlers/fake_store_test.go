@@ -25,6 +25,8 @@ type fakeStore struct {
 	events      map[string][]string
 	subscribers map[string][]chan string
 	routes      map[string]models.EphemeralAgentRoute
+	invites     map[string]bool // open invite codes
+	coaches     map[string]bool // registered emails
 	fail        error
 	pingErrs    map[string]error
 	// Errors for a single call, to fail one step while the others work.
@@ -51,6 +53,8 @@ func newFakeStore() *fakeStore {
 			"global": {Provider: "gemini", APIKey: "test-key", Model: modelcatalog.Embedded().Default().ID},
 		},
 		pingErrs: map[string]error{},
+		invites:  map[string]bool{},
+		coaches:  map[string]bool{},
 	}
 }
 
@@ -64,8 +68,22 @@ func (f *fakeStore) Ping(context.Context) map[string]error {
 	return out
 }
 
-func (f *fakeStore) CreateCoach(context.Context, string, string, string, string, int) (*models.Coach, error) {
-	return nil, errNotInFake
+// RegisterCoach accepts the codes in f.invites once each; f.fail fails it.
+func (f *fakeStore) RegisterCoach(_ context.Context, code, email, _, displayName, boxName string, dur int) (*models.Coach, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	if !f.invites[code] {
+		return nil, store.ErrInviteInvalid
+	}
+	if f.coaches[email] {
+		return nil, store.ErrEmailTaken
+	}
+	f.invites[code] = false
+	f.coaches[email] = true
+	return &models.Coach{ID: "coach-" + email, Email: email, DisplayName: displayName, BoxName: boxName, DefaultClassDurationMin: dur}, nil
 }
 func (f *fakeStore) AuthenticateCoach(context.Context, string, string) (*models.Coach, error) {
 	return nil, errNotInFake

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/coachbuddy/gateway-go/internal/contract"
+	"github.com/coachbuddy/gateway-go/internal/invites"
 	"github.com/coachbuddy/gateway-go/internal/modelcatalog"
 	"github.com/coachbuddy/gateway-go/internal/models"
 	"github.com/google/uuid"
@@ -51,9 +52,9 @@ func openTestStore(t *testing.T) *DataStore {
 
 func newCoach(t *testing.T, ds *DataStore, email string) *models.Coach {
 	t.Helper()
-	c, err := ds.CreateCoach(context.Background(), email, "pw-123456", "Coach", "", 0)
+	c, err := createCoach(context.Background(), ds.pg, uuid.NewString(), email, "pw-123456", "Coach", "", 0)
 	if err != nil {
-		t.Fatalf("CreateCoach: %v", err)
+		t.Fatalf("createCoach: %v", err)
 	}
 	return c
 }
@@ -80,10 +81,10 @@ func TestIntegration_Coaches(t *testing.T) {
 	ctx := context.Background()
 	c := newCoach(t, ds, "Alpha@Box.com")
 
-	if _, err := ds.CreateCoach(ctx, "alpha@box.com", "other", "X", "", 0); !errors.Is(err, ErrEmailTaken) {
+	if _, err := createCoach(ctx, ds.pg, uuid.NewString(), "alpha@box.com", "other", "X", "", 0); !errors.Is(err, ErrEmailTaken) {
 		t.Errorf("duplicate email: want ErrEmailTaken, got %v", err)
 	}
-	if _, err := ds.CreateCoach(ctx, "", "pw", "X", "", 0); !errors.Is(err, ErrInvalidInput) {
+	if _, err := createCoach(ctx, ds.pg, uuid.NewString(), "", "pw", "X", "", 0); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("empty email: want ErrInvalidInput, got %v", err)
 	}
 	if got, err := ds.AuthenticateCoach(ctx, " ALPHA@box.com ", "pw-123456"); err != nil || got.ID != c.ID {
@@ -104,6 +105,43 @@ func TestIntegration_Coaches(t *testing.T) {
 	up, err := ds.UpdateCoachProfile(ctx, c.ID, "Vitaly", "CF Bavli", 75)
 	if err != nil || up.DisplayName != "Vitaly" || up.BoxName != "CF Bavli" || up.DefaultClassDurationMin != 75 {
 		t.Errorf("update: got %+v, %v", up, err)
+	}
+}
+
+func TestIntegration_RegisterCoachWithInvite(t *testing.T) {
+	ds := openTestStore(t)
+	ctx := context.Background()
+	newCoach(t, ds, "taken@box.com")
+	code, _, err := invites.Create(ctx, ds.pg, invites.DefaultTTL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A bad code gets the invite error even for an email that has an account,
+	// so sign-up does not tell a caller without a code which emails exist.
+	if _, err := ds.RegisterCoach(ctx, "0000-0000-0000-0000", "taken@box.com", "pw-123456", "X", "", 0); !errors.Is(err, ErrInviteInvalid) {
+		t.Errorf("bad code, taken email: want ErrInviteInvalid, got %v", err)
+	}
+	// A good code with a taken email or bad input fails and leaves the code open.
+	if _, err := ds.RegisterCoach(ctx, code, "TAKEN@box.com", "pw-123456", "X", "", 0); !errors.Is(err, ErrEmailTaken) {
+		t.Errorf("taken email: want ErrEmailTaken, got %v", err)
+	}
+	if _, err := ds.RegisterCoach(ctx, code, "new@box.com", "", "X", "", 0); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("no password: want ErrInvalidInput, got %v", err)
+	}
+	c, err := ds.RegisterCoach(ctx, code, "New@Box.com", "pw-123456", "Dana", "Attakashaka", 0)
+	if err != nil || c.Email != "new@box.com" || c.DefaultClassDurationMin != 60 {
+		t.Fatalf("register: %+v, %v", c, err)
+	}
+	if got, err := ds.AuthenticateCoach(ctx, "new@box.com", "pw-123456"); err != nil || got.ID != c.ID {
+		t.Errorf("login after sign-up: %v, %v", got, err)
+	}
+	if _, err := ds.RegisterCoach(ctx, code, "other@box.com", "pw-123456", "X", "", 0); !errors.Is(err, ErrInviteInvalid) {
+		t.Errorf("second use: want ErrInviteInvalid, got %v", err)
+	}
+	list, err := invites.List(ctx, ds.pg)
+	if err != nil || len(list) != 1 || list[0].UsedBy != "new@box.com" {
+		t.Errorf("invite list: %+v, %v", list, err)
 	}
 }
 
