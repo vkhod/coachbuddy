@@ -6,8 +6,8 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
 
 ## 1. Directory Layout
 
-- `cmd/gateway/main.go`: Entry point, HTTP server configuration, route registration, and CORS middleware.
-- `internal/auth/`: JWT (`HS256`) token generation, verification, and auth middleware.
+- `cmd/gateway/main.go`: Entry point, HTTP server configuration, route registration. `cmd/gateway/cors.go`: CORS for the one web origin (`PUBLIC_WEB_ORIGIN`) with credentials, and the Origin check on writes.
+- `internal/auth/`: JWT (`HS256`) token generation and verification, the session cookie (`session.go`), and the auth middleware.
 - `internal/crypto/`: `Vault` implementation (`vault.go`, `vault_test.go`) performing AES-256-GCM envelope encryption/decryption and key masking.
 - `internal/invites/`: invite codes for sign-up (Phase 5 step 2) and the `gateway invite` command (`cli.go`). Codes are 16 characters of Crockford base32, shown as `XXXX-XXXX-XXXX-XXXX`; only their SHA-256 is stored (`invite_codes`). `Normalize` ignores case, spaces and dashes and reads O, I, L as 0, 1, 1.
 - `internal/handlers/`: HTTP handlers. `handlers.go`: health, auth, BYOK vault and routing settings (`PUT /api/v1/settings/agents` saves only the roles it names; an empty `modelIdentifier` clears that role, which then follows `global`), `GET /api/v1/settings/runs` (the coach's latest `agent_runs`, newest first, with the WOD title; `?limit=` 1 to 50), the mcp-rust QR call. `plans.go`: asynchronous plan generation, plan read/list/delete, the SSE stream. `revisions.go`: section regeneration, the revision list, reading and restoring a revision. `share.go`: share links and the athlete and coach views (`/api/v1/share/{code}`).
@@ -53,6 +53,12 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
    - `POST /api/v1/auth/register` needs `inviteCode`: 400 without one, 403 for a code that is unknown, used, revoked or expired (one message for all four). `store.RegisterCoach` redeems the code and creates the coach in one transaction; the code is checked before the email, so without a valid code the answer does not say whether an email has an account, and a sign-up that fails afterwards (email taken) leaves the code open. `invite_codes.used_by` is a deferred foreign key for that order.
    - The only way to make a code is the command, run where the gateway runs: `gateway invite create [-days N] [-count N] [-note TEXT]`, `gateway invite list`, `gateway invite revoke CODE|ID`. It needs `POSTGRES_DSN` only and applies the migrations first. There is no HTTP route that creates, lists or revokes codes; do not add one.
    - Coaches are created only through `RegisterCoach`; `createCoach` is unexported so nothing else can skip the invite.
+8. **Session cookie (Phase 5 step 3)**:
+   - Sign-up and sign-in set the session as the cookie `__Host-cb_session` (`auth.StartSession`): HttpOnly, Secure, SameSite=Strict, Path=/, 7 days. The token is never in a response body. `POST /api/v1/auth/logout` (public) clears it.
+   - `auth.Middleware` reads only that cookie: no `Authorization` header, no `?token=` (the SSE stream uses the cookie too, via `EventSource(..., {withCredentials: true})`). A bad or expired cookie is cleared with the 401. A session older than 24 hours gets a fresh 7-day cookie on its next request.
+   - CORS allows exactly `PUBLIC_WEB_ORIGIN` (default `http://localhost:3000`, scheme and host only) with `Access-Control-Allow-Credentials: true`; never `*`. A POST, PUT or DELETE with any other `Origin` is refused with 403 before the handler. Requests without `Origin` (curl, health checks) pass.
+   - `localhost` and `127.0.0.1` are different sites to a browser: open the app and the gateway under the same host name, or the Strict cookie is not sent.
+   - Tokens are not stored on the server; sign-out drops the cookie, and a copied token stays valid until it expires.
 
 ---
 
@@ -71,6 +77,10 @@ GATEWAY_TEST_REDIS_URL='redis://...' go test ./internal/store/
 
 # Start the gateway locally on :8080
 go run ./cmd/gateway
+
+# Calls with curl keep the session in a cookie jar:
+#   curl -c jar -b jar localhost:8080/api/v1/auth/login -d '{"email":"...","password":"..."}'
+#   curl -b jar localhost:8080/api/v1/auth/me
 
 # Sign-up codes (POSTGRES_DSN set); in Docker Compose:
 #   docker compose exec gateway-go /app/gateway invite create -note "for Dana"

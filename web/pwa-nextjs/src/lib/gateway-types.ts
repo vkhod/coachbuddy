@@ -11,8 +11,8 @@ export interface Coach {
   createdAt: string;
 }
 
+/** Sign in and sign up: the session itself is an httpOnly cookie, not in the body. */
 export interface AuthResponse {
-  token: string;
   coach: Coach;
 }
 

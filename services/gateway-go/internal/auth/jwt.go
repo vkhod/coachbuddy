@@ -53,7 +53,7 @@ func (tm *TokenManager) GenerateToken(coachID, email string) (string, error) {
 		CoachID: coachID,
 		Email:   email,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(SessionTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			Issuer:    "coachbuddy-gateway-go",
 		},
@@ -78,37 +78,42 @@ func (tm *TokenManager) ValidateToken(tokenStr string) (*Claims, error) {
 	return nil, errors.New("invalid token claims")
 }
 
-// Middleware authenticates requests via a Bearer token (or the `token` query parameter for SSE).
-// Requests without a valid token are rejected with 401. There is no demo-coach fallback.
+// Middleware authenticates requests by the session cookie (SessionCookie) and
+// nothing else: no Authorization header and no ?token= query since Phase 5
+// step 3, so the token never reaches JavaScript, logs or browser history.
+// Requests without a valid session are rejected with 401; there is no
+// demo-coach fallback. A session older than RenewAfter gets a fresh cookie on
+// the way through, so a coach who uses the app at least weekly stays signed in.
 func (tm *TokenManager) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			authHeader := r.Header.Get("Authorization")
-			tokenStr := ""
-			if strings.HasPrefix(authHeader, "Bearer ") {
-				tokenStr = strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-			} else if qToken := r.URL.Query().Get("token"); qToken != "" {
-				tokenStr = qToken
-			}
-
-			if tokenStr == "" {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"error":"authorization token required"}`))
+			cookie, err := r.Cookie(SessionCookie)
+			if err != nil || cookie.Value == "" {
+				unauthorized(w, "sign in required")
 				return
 			}
-			claims, err := tm.ValidateToken(tokenStr)
+			claims, err := tm.ValidateToken(cookie.Value)
 			if err != nil || claims.CoachID == "" {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"error":"invalid or expired authorization token"}`))
+				ClearSession(w)
+				unauthorized(w, "session expired, sign in again")
 				return
 			}
-
+			if claims.IssuedAt == nil || time.Since(claims.IssuedAt.Time) > RenewAfter {
+				if err := tm.StartSession(w, claims.CoachID, claims.Email); err != nil {
+					unauthorized(w, "session could not be renewed, sign in again")
+					return
+				}
+			}
 			ctx := context.WithValue(r.Context(), CoachIDContextKey, claims.CoachID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func unauthorized(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = fmt.Fprintf(w, `{"error":%q}`, msg)
 }
 
 // GetCoachID returns the authenticated coach ID, or "" when the request did not pass Middleware.

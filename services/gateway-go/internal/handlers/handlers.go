@@ -180,7 +180,9 @@ func (h *APIHandler) pingMCPRust(ctx context.Context) error {
 // --- Auth Endpoints ---
 
 // Register is invite-only sign-up (Phase 5 step 2). Codes are created on the
-// server with "gateway invite create"; there is no route that makes one.
+// server with "gateway invite create"; there is no route that makes one. On
+// success the session is set as an httpOnly cookie (Phase 5 step 3); the
+// token is not in the body.
 func (h *APIHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		InviteCode              string `json:"inviteCode"`
@@ -216,15 +218,11 @@ func (h *APIHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, "register", err)
 		return
 	}
-	token, err := h.Tokens.GenerateToken(coach.ID, coach.Email)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to sign JWT")
+	if err := h.Tokens.StartSession(w, coach.ID, coach.Email); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start the session")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"token": token,
-		"coach": coach,
-	})
+	writeJSON(w, http.StatusCreated, map[string]interface{}{"coach": coach})
 }
 
 func (h *APIHandler) Login(w http.ResponseWriter, r *http.Request) {
@@ -245,15 +243,19 @@ func (h *APIHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, "login", err)
 		return
 	}
-	token, err := h.Tokens.GenerateToken(coach.ID, coach.Email)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to sign JWT")
+	if err := h.Tokens.StartSession(w, coach.ID, coach.Email); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start the session")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"token": token,
-		"coach": coach,
-	})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"coach": coach})
+}
+
+// Logout drops the session cookie. It is a public route, so it works with an
+// expired session too. The token is not kept anywhere on the server, so there
+// is nothing else to delete.
+func (h *APIHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	auth.ClearSession(w)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *APIHandler) GetMe(w http.ResponseWriter, r *http.Request) {

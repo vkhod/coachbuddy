@@ -22,19 +22,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // requireEnv returns the value of a required setting or stops the gateway.
 // Secrets and connection strings have no defaults in any environment.
 func requireEnv(key string) string {
@@ -99,6 +86,11 @@ func main() {
 	agentsURL := envOrDefault("AGENTS_SERVICE_URL", "http://localhost:8081")
 	mcpRustURL := envOrDefault("MCP_RUST_URL", "http://localhost:8082")
 	shareBaseURL := envOrDefault("PUBLIC_SHARE_BASE_URL", "http://localhost:3000/s")
+	// The web app's origin: the only one allowed to call with the session cookie.
+	origin, err := webOrigin(envOrDefault("PUBLIC_WEB_ORIGIN", "http://localhost:3000"))
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// The provider and model list: embedded, or MODELS_FILE to replace it without a rebuild.
 	catalog, err := modelcatalog.Load(os.Getenv("MODELS_FILE"))
@@ -135,9 +127,10 @@ func main() {
 	mux.HandleFunc("GET /health", api.Health)
 	mux.HandleFunc("POST /api/v1/auth/register", api.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", api.Login)
+	mux.HandleFunc("POST /api/v1/auth/logout", api.Logout)
 	mux.HandleFunc("GET /api/v1/share/{code}", api.ResolveShareLink)
 
-	// Authenticated routes: a valid token is required
+	// Authenticated routes: a valid session cookie is required
 	authMux := http.NewServeMux()
 	authMux.HandleFunc("GET /api/v1/auth/me", api.GetMe)
 	authMux.HandleFunc("PUT /api/v1/auth/profile", api.UpdateProfile)
@@ -166,7 +159,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           corsMiddleware(mux),
+		Handler:           corsMiddleware(origin, mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
