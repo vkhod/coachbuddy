@@ -150,15 +150,21 @@ func (h *APIHandler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// A new plan on the lent key takes one of the month's places first; it is
-	// given back below if the plan cannot be started.
+	// The hourly limit first, then (on the lent key) one of the month's
+	// places; both are given back below if the plan cannot be started.
+	giveBackSlot, ok := h.takeBuildSlot(w, r, coachID)
+	if !ok {
+		return
+	}
 	started := time.Now()
 	if lent {
 		if !h.takeLentPlan(w, r, coachID, started) {
+			giveBackSlot()
 			return
 		}
 	}
 	giveBack := func() {
+		giveBackSlot()
 		if lent {
 			if err := h.Store.ReturnLentPlan(context.WithoutCancel(r.Context()), coachID, started); err != nil {
 				log.Printf("[gateway] coach %s: lent plan not given back: %v", coachID, err)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coachbuddy/gateway-go/internal/auth"
+	"github.com/coachbuddy/gateway-go/internal/clientip"
 	"github.com/coachbuddy/gateway-go/internal/crypto"
 	"github.com/coachbuddy/gateway-go/internal/handlers"
 	"github.com/coachbuddy/gateway-go/internal/invites"
@@ -93,6 +94,13 @@ func main() {
 		log.Fatal(err)
 	}
 
+	// Proxies allowed to say who the client is (X-Forwarded-For), for the
+	// per-address sign-in limit. Empty: none, the connection's address counts.
+	clients, err := clientip.New(os.Getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	// The provider and model list: embedded, or MODELS_FILE to replace it without a rebuild.
 	catalog, err := modelcatalog.Load(os.Getenv("MODELS_FILE"))
 	if err != nil {
@@ -136,6 +144,7 @@ func main() {
 		log.Fatalf("Invalid JWT_SECRET: %v", err)
 	}
 	api := handlers.NewAPIHandler(ds, tm, agentsURL, mcpRustURL, shareBaseURL, internalToken)
+	api.ClientIP = clients.Key
 
 	mux := http.NewServeMux()
 

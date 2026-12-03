@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -29,9 +30,10 @@ type fakeStore struct {
 	routingErr  error             // RoutingFor fails with it (store.ErrNoKey, ...)
 	lentOn      bool              // RoutingFor answers with the lent key
 	lentCap     int
-	lentUsed    map[string]int  // coach -> lent plans this month
-	invites     map[string]bool // open invite codes
-	coaches     map[string]bool // registered emails
+	lentUsed    map[string]int    // coach -> lent plans this month
+	invites     map[string]bool   // open invite codes
+	coaches     map[string]bool   // registered emails
+	passwords   map[string]string // email -> password, for AuthenticateCoach
 	fail        error
 	pingErrs    map[string]error
 	// Errors for a single call, to fail one step while the others work.
@@ -40,6 +42,11 @@ type fakeStore struct {
 	eventsErr     error
 	// savedPlans records every SavePlan, to check progress was stored.
 	savedPlans []map[string]interface{}
+	// Rate limits: the counted requests per "name:subject" (slot -> time),
+	// and an error for TakeRateSlot (Redis down).
+	rateSlots map[string]map[string]time.Time
+	rateErr   error
+	rateSeq   int
 }
 
 var _ Store = (*fakeStore)(nil)
@@ -62,7 +69,55 @@ func newFakeStore() *fakeStore {
 		savedKeys: map[string]string{},
 		lentUsed:  map[string]int{},
 		coaches:   map[string]bool{},
+		rateSlots: map[string]map[string]time.Time{},
+		passwords: map[string]string{},
 	}
+}
+
+// TakeRateSlot is the same sliding window as the Redis script, in memory.
+func (f *fakeStore) TakeRateSlot(_ context.Context, name, subject string, max int, window time.Duration, now time.Time) (string, time.Duration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rateErr != nil {
+		return "", 0, f.rateErr
+	}
+	key := name + ":" + subject
+	slots := f.rateSlots[key]
+	if slots == nil {
+		slots = map[string]time.Time{}
+		f.rateSlots[key] = slots
+	}
+	var oldest time.Time
+	for id, at := range slots {
+		if !at.After(now.Add(-window)) {
+			delete(slots, id)
+			continue
+		}
+		if oldest.IsZero() || at.Before(oldest) {
+			oldest = at
+		}
+	}
+	if len(slots) >= max {
+		return "", oldest.Add(window).Sub(now), nil
+	}
+	f.rateSeq++
+	id := fmt.Sprintf("slot-%d", f.rateSeq)
+	slots[id] = now
+	return id, 0, nil
+}
+
+func (f *fakeStore) ReturnRateSlot(_ context.Context, name, subject, slot string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.rateSlots[name+":"+subject], slot)
+	return nil
+}
+
+// rateCount is how many requests are counted for name and subject.
+func (f *fakeStore) rateCount(name, subject string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.rateSlots[name+":"+subject])
 }
 
 var errNotInFake = errors.New("not implemented in fakeStore")
@@ -92,8 +147,19 @@ func (f *fakeStore) RegisterCoach(_ context.Context, code, email, _, displayName
 	f.coaches[email] = true
 	return &models.Coach{ID: "coach-" + email, Email: email, DisplayName: displayName, BoxName: boxName, DefaultClassDurationMin: dur}, nil
 }
-func (f *fakeStore) AuthenticateCoach(context.Context, string, string) (*models.Coach, error) {
-	return nil, errNotInFake
+
+// AuthenticateCoach accepts the email and password pairs in f.passwords;
+// f.fail fails it.
+func (f *fakeStore) AuthenticateCoach(_ context.Context, email, password string) (*models.Coach, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	if pw, ok := f.passwords[email]; !ok || pw != password {
+		return nil, store.ErrInvalidCredentials
+	}
+	return &models.Coach{ID: "coach-" + email, Email: email}, nil
 }
 func (f *fakeStore) GetCoach(context.Context, string) (*models.Coach, error) {
 	return nil, errNotInFake

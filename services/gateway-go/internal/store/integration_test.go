@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/coachbuddy/gateway-go/internal/migrations"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -623,5 +624,66 @@ func TestIntegration_PlanEvents(t *testing.T) {
 
 	if errs := ds.Ping(ctx); errs["postgres"] != nil || errs["mongodb"] != nil || errs["redis"] != nil {
 		t.Errorf("ping: %v", errs)
+	}
+}
+
+func TestIntegration_RateSlots(t *testing.T) {
+	ds := openTestStore(t)
+	ctx := context.Background()
+	subject := "it-" + uuid.NewString()[:8]
+	t.Cleanup(func() { ds.redis.Del(context.Background(), rateKey("build", subject)) })
+	window := time.Hour
+	start := time.Now()
+
+	var first string
+	for i := 0; i < 3; i++ {
+		slot, wait, err := ds.TakeRateSlot(ctx, "build", subject, 3, window, start.Add(time.Duration(i)*time.Minute))
+		if err != nil || slot == "" || wait != 0 {
+			t.Fatalf("take %d: slot %q wait %v err %v", i+1, slot, wait, err)
+		}
+		if i == 0 {
+			first = slot
+		}
+	}
+	// Full: the wait is until the oldest entry leaves the hour.
+	slot, wait, err := ds.TakeRateSlot(ctx, "build", subject, 3, window, start.Add(10*time.Minute))
+	if err != nil || slot != "" || wait != 50*time.Minute {
+		t.Fatalf("full: slot %q wait %v err %v", slot, wait, err)
+	}
+	// Giving one back frees a place.
+	if err := ds.ReturnRateSlot(ctx, "build", subject, first); err != nil {
+		t.Fatal(err)
+	}
+	if slot, _, _ := ds.TakeRateSlot(ctx, "build", subject, 3, window, start.Add(10*time.Minute)); slot == "" {
+		t.Fatal("a returned place must be free again")
+	}
+	// An hour after the second entry it has left the window.
+	if slot, _, _ := ds.TakeRateSlot(ctx, "build", subject, 3, window, start.Add(61*time.Minute)); slot == "" {
+		t.Fatal("old entries must leave the window")
+	}
+	if ttl := ds.redis.PTTL(ctx, rateKey("build", subject)).Val(); ttl <= 0 || ttl > window {
+		t.Errorf("the set must expire within the window: %v", ttl)
+	}
+
+	// Requests sent together cannot pass the limit.
+	together := "it-" + uuid.NewString()[:8]
+	t.Cleanup(func() { ds.redis.Del(context.Background(), rateKey("login", together)) })
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	taken := 0
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if slot, _, err := ds.TakeRateSlot(ctx, "login", together, 10, 15*time.Minute, time.Now()); err == nil && slot != "" {
+				mu.Lock()
+				taken++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if taken != 10 {
+		t.Errorf("30 at once with a limit of 10: %d taken", taken)
 	}
 }

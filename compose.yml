@@ -116,6 +116,8 @@ services:
       # The web app's address as the browser sees it; the only origin allowed to
       # call the gateway with the session cookie.
       PUBLIC_WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:-http://localhost:3000}
+      # Proxies whose X-Forwarded-For is believed for the sign-in limit (empty: none).
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       # Optional lent key for coaches without their own (empty: off).
       LENT_API_KEY: ${LENT_API_KEY:-}
       LENT_API_PROVIDER: ${LENT_API_PROVIDER:-gemini}

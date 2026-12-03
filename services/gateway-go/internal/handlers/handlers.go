@@ -65,6 +65,12 @@ type Store interface {
 
 	SaveSharedLink(ctx context.Context, link *models.SharedLink) error
 	GetSharedLink(ctx context.Context, code string) (*models.SharedLink, error)
+
+	// TakeRateSlot counts a request against a limit of max per window (an
+	// empty slot and the wait when the limit is reached); ReturnRateSlot
+	// removes it again. Phase 5 step 6.
+	TakeRateSlot(ctx context.Context, name, subject string, max int, window time.Duration, now time.Time) (slot string, wait time.Duration, err error)
+	ReturnRateSlot(ctx context.Context, name, subject, slot string) error
 }
 
 type APIHandler struct {
@@ -81,6 +87,10 @@ type APIHandler struct {
 	// KeyCheck asks the provider whether a key works before it is saved
 	// (Phase 5 step 4); keycheck.New() in production, a stub in tests.
 	KeyCheck KeyChecker
+	// ClientIP gives the client's address for the per-IP login limit
+	// (clientip.Resolver.Key, set by main from TRUSTED_PROXIES). Nil: the
+	// connection's own address.
+	ClientIP func(*http.Request) string
 
 	jobs       sync.WaitGroup
 	jobsCtx    context.Context
@@ -220,7 +230,16 @@ func (h *APIHandler) Register(w http.ResponseWriter, r *http.Request) {
 	if req.DisplayName == "" {
 		req.DisplayName = "Coach"
 	}
+	// A wrong invite code counts like a wrong password, against the same
+	// per-address limit, so codes cannot be tried at speed.
+	giveBack, ok := h.takeLoginSlot(w, r)
+	if !ok {
+		return
+	}
 	coach, err := h.Store.RegisterCoach(r.Context(), req.InviteCode, req.Email, req.Password, req.DisplayName, req.BoxName, req.DefaultClassDurationMin)
+	if !errors.Is(err, store.ErrInviteInvalid) {
+		giveBack()
+	}
 	switch {
 	case errors.Is(err, store.ErrInviteInvalid):
 		writeError(w, http.StatusForbidden, err.Error())
@@ -251,11 +270,18 @@ func (h *APIHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
+	// Every attempt takes a place first, so attempts sent together cannot
+	// pass the limit; only a wrong email or password keeps it.
+	giveBack, ok := h.takeLoginSlot(w, r)
+	if !ok {
+		return
+	}
 	coach, err := h.Store.AuthenticateCoach(r.Context(), req.Email, req.Password)
 	if errors.Is(err, store.ErrInvalidCredentials) {
 		writeError(w, http.StatusUnauthorized, "invalid email or password")
 		return
 	}
+	giveBack()
 	if err != nil {
 		writeStoreError(w, "login", err)
 		return
