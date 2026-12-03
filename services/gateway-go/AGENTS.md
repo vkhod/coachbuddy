@@ -10,6 +10,7 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
 - `internal/auth/`: JWT (`HS256`) token generation and verification, the session cookie (`session.go`), and the auth middleware.
 - `internal/crypto/`: `Vault` implementation (`vault.go`, `vault_test.go`) performing AES-256-GCM envelope encryption/decryption and key masking.
 - `internal/invites/`: invite codes for sign-up (Phase 5 step 2) and the `gateway invite` command (`cli.go`). Codes are 16 characters of Crockford base32, shown as `XXXX-XXXX-XXXX-XXXX`; only their SHA-256 is stored (`invite_codes`). `Normalize` ignores case, spaces and dashes and reads O, I, L as 0, 1, 1.
+- `internal/keycheck/`: the test call that checks a key before it is saved (Phase 5 step 4): each provider's model list, asked for one model.
 - `internal/handlers/`: HTTP handlers. `handlers.go`: health, auth, BYOK vault and routing settings (`PUT /api/v1/settings/agents` saves only the roles it names; an empty `modelIdentifier` clears that role, which then follows `global`), `GET /api/v1/settings/runs` (the coach's latest `agent_runs`, newest first, with the WOD title; `?limit=` 1 to 50), the mcp-rust QR call. `plans.go`: asynchronous plan generation, plan read/list/delete, the SSE stream. `revisions.go`: section regeneration, the revision list, reading and restoring a revision. `share.go`: share links and the athlete and coach views (`/api/v1/share/{code}`).
 - `internal/contract/`: generated from `schema/` by `scripts/gen-schema` (do not edit); `contract_test.go` checks the shared examples.
 - `internal/migrations/`: the Postgres schema as numbered goose migrations (`00001_initial.sql`, ...), embedded in the binary. `store.Open` applies the missing ones at start, under a Postgres session lock, and fails if one fails. Add a change as the next numbered file with `-- +goose Up` and `-- +goose Down`; never edit a merged file. There is no `init.sql` (removed in Phase 5 step 1).
@@ -59,6 +60,11 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
    - CORS allows exactly `PUBLIC_WEB_ORIGIN` (default `http://localhost:3000`, scheme and host only) with `Access-Control-Allow-Credentials: true`; never `*`. A POST, PUT or DELETE with any other `Origin` is refused with 403 before the handler. Requests without `Origin` (curl, health checks) pass.
    - `localhost` and `127.0.0.1` are different sites to a browser: open the app and the gateway under the same host name, or the Strict cookie is not sent.
    - Tokens are not stored on the server; sign-out drops the cookie, and a copied token stays valid until it expires.
+9. **Key check before saving (Phase 5 step 4)**:
+   - `POST /api/v1/settings/keys` checks the provider against the model list (400 before any call), then asks the provider with the key (`keycheck.Checker`, 10 s): Gemini `GET /v1beta/models?pageSize=1` with `x-goog-api-key`, OpenAI `GET /v1/models` with `Authorization: Bearer`, Anthropic `GET /v1/models?limit=1` with `x-api-key`. Listing models is not billed and sends no prompt.
+   - Only the status is used: 200 saves the key; 400, 401 and 403 answer 400 "<Provider> did not accept this key" (Gemini answers a bad key with 400 `API_KEY_INVALID`); 429 answers 503; anything else, a timeout or a network error answers 502. In every case but 200 nothing is saved. The provider's error text is never passed on or logged (OpenAI's repeats part of the key), and the key never goes in a URL.
+   - The check does not prove the account has credit; a key without quota fails at the first plan, with the provider's reason on the failed section. Keys saved before this step are not checked again.
+   - Tests never reach a provider: `newTestAPIHandler` sets `api.KeyCheck` to a stub, and `keycheck_test.go` uses httptest servers. A provider added to `models.json` needs a case in `keycheck.Check` and a base URL (a test fails otherwise).
 
 ---
 

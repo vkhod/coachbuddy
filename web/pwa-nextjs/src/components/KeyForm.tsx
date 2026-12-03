@@ -1,7 +1,9 @@
 "use client";
 
 // Provider and API key entry, used by Welcome and Settings. The key goes
-// straight to the gateway vault; only the masked hint ever comes back.
+// straight to the gateway, which asks the provider whether it works before it
+// stores it (Phase 5 step 4); only the masked hint ever comes back. On an error
+// the gateway's message is shown and the pasted key stays in the field.
 
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, listModels, saveKey } from "@/lib/api";
@@ -80,9 +82,11 @@ export function KeyForm({ submitLabel, onSaved }: { submitLabel: string; onSaved
       </div>
       {error && <ErrorNote message={error} onRetry={providers.length ? undefined : loadProviders} />}
       <button type="submit" disabled={busy || !provider} className="btn-primary">
-        {busy ? "Saving" : submitLabel}
+        {busy ? "Checking the key" : submitLabel}
       </button>
-      <p className="m-0 text-sm text-sub">Stored encrypted on the server. The full key is never shown again.</p>
+      <p className="m-0 text-sm text-sub">
+        Checked with the provider first, then stored encrypted on the server. The full key is never shown again.
+      </p>
     </form>
   );
 }

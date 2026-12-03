@@ -22,6 +22,8 @@ func newTestAPIHandler(t *testing.T) (*APIHandler, *fakeStore) {
 	// Nothing listens on port 1, so calls to agents-python and mcp-rust fail
 	// unless a test points the URLs at an httptest server.
 	api := NewAPIHandler(ds, tm, "http://127.0.0.1:1", "http://127.0.0.1:1", "http://localhost:3000/s", "test-internal-token")
+	// Never ask a real provider from a test; key tests set their own answer.
+	api.KeyCheck = &stubKeyCheck{}
 	return api, ds
 }
 

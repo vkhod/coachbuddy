@@ -147,3 +147,14 @@ func (c *Catalog) ProviderIDs() []string {
 	}
 	return out
 }
+
+// ProviderLabel is the provider's display name ("Google Gemini"), or its id
+// when the list has no such provider.
+func (c *Catalog) ProviderLabel(provider string) string {
+	for _, p := range c.Providers {
+		if p.ID == provider {
+			return p.Label
+		}
+	}
+	return provider
+}

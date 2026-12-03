@@ -25,8 +25,9 @@ type fakeStore struct {
 	events      map[string][]string
 	subscribers map[string][]chan string
 	routes      map[string]models.EphemeralAgentRoute
-	invites     map[string]bool // open invite codes
-	coaches     map[string]bool // registered emails
+	savedKeys   map[string]string // provider -> key saved through SaveAPIKey
+	invites     map[string]bool   // open invite codes
+	coaches     map[string]bool   // registered emails
 	fail        error
 	pingErrs    map[string]error
 	// Errors for a single call, to fail one step while the others work.
@@ -52,9 +53,10 @@ func newFakeStore() *fakeStore {
 		routes: map[string]models.EphemeralAgentRoute{
 			"global": {Provider: "gemini", APIKey: "test-key", Model: modelcatalog.Embedded().Default().ID},
 		},
-		pingErrs: map[string]error{},
-		invites:  map[string]bool{},
-		coaches:  map[string]bool{},
+		pingErrs:  map[string]error{},
+		invites:   map[string]bool{},
+		savedKeys: map[string]string{},
+		coaches:   map[string]bool{},
 	}
 }
 
@@ -94,8 +96,16 @@ func (f *fakeStore) GetCoach(context.Context, string) (*models.Coach, error) {
 func (f *fakeStore) UpdateCoachProfile(context.Context, string, string, string, int) (*models.Coach, error) {
 	return nil, errNotInFake
 }
-func (f *fakeStore) SaveAPIKey(context.Context, string, string, string, bool) (*models.LLMAPIKey, error) {
-	return nil, errNotInFake
+
+// SaveAPIKey records the key in f.savedKeys (provider -> key); f.fail fails it.
+func (f *fakeStore) SaveAPIKey(_ context.Context, coachID, provider, key string, primary bool) (*models.LLMAPIKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	f.savedKeys[provider] = key
+	return &models.LLMAPIKey{ID: "key-" + provider, CoachID: coachID, Provider: provider, IsPrimary: primary}, nil
 }
 func (f *fakeStore) ListAPIKeys(context.Context, string) ([]*models.LLMAPIKey, error) {
 	return nil, errNotInFake
