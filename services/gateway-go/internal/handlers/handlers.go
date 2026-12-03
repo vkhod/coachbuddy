@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coachbuddy/gateway-go/internal/auth"
+	"github.com/coachbuddy/gateway-go/internal/keycheck"
 	"github.com/coachbuddy/gateway-go/internal/modelcatalog"
 	"github.com/coachbuddy/gateway-go/internal/models"
 	"github.com/coachbuddy/gateway-go/internal/store"
@@ -70,10 +71,18 @@ type APIHandler struct {
 	// GenerateTimeout bounds one plan generation in the background (the
 	// orchestrator call). The parser alone has taken up to 100 s live.
 	GenerateTimeout time.Duration
+	// KeyCheck asks the provider whether a key works before it is saved
+	// (Phase 5 step 4); keycheck.New() in production, a stub in tests.
+	KeyCheck KeyChecker
 
 	jobs       sync.WaitGroup
 	jobsCtx    context.Context
 	cancelJobs context.CancelFunc
+}
+
+// KeyChecker is implemented by *keycheck.Checker.
+type KeyChecker interface {
+	Check(ctx context.Context, provider, key string) error
 }
 
 func NewAPIHandler(ds Store, tm *auth.TokenManager, agentsURL, mcpRustURL, shareBaseURL, internalToken string) *APIHandler {
@@ -90,6 +99,7 @@ func NewAPIHandler(ds Store, tm *auth.TokenManager, agentsURL, mcpRustURL, share
 			Timeout: 15 * time.Second,
 		},
 		GenerateTimeout: 5 * time.Minute,
+		KeyCheck:        keycheck.New(),
 		jobsCtx:         jobsCtx,
 		cancelJobs:      cancel,
 	}
@@ -327,6 +337,28 @@ func (h *APIHandler) SaveKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Provider == "" {
 		req.Provider = h.Store.Models().Default().Provider
+	}
+	req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
+	req.APIKey = strings.TrimSpace(req.APIKey)
+	if !h.Store.Models().HasProvider(req.Provider) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("provider %q is not offered (choose one of %s)",
+			req.Provider, strings.Join(h.Store.Models().ProviderIDs(), ", ")))
+		return
+	}
+	// Phase 5 step 4: a key is saved only after the provider accepts it. The
+	// provider's own error text is never passed on (it can quote the key).
+	name := h.Store.Models().ProviderLabel(req.Provider)
+	if err := h.KeyCheck.Check(r.Context(), req.Provider, req.APIKey); err != nil {
+		switch {
+		case errors.Is(err, keycheck.ErrRejected):
+			writeError(w, http.StatusBadRequest, name+" did not accept this key. Check that it was copied whole, then paste it again.")
+		case errors.Is(err, keycheck.ErrBusy):
+			writeError(w, http.StatusServiceUnavailable, name+" is limiting requests right now, so the key could not be checked and was not saved. Try again in a minute.")
+		default:
+			log.Printf("key check: %s: %v", req.Provider, err)
+			writeError(w, http.StatusBadGateway, "Could not reach "+name+" to check the key, so it was not saved. Try again.")
+		}
+		return
 	}
 	keyRec, err := h.Store.SaveAPIKey(r.Context(), coachID, req.Provider, req.APIKey, req.IsPrimary)
 	if errors.Is(err, store.ErrInvalidInput) {
