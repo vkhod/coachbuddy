@@ -6,7 +6,7 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
 
 ## 1. Directory Layout
 
-- `cmd/gateway/main.go`: Entry point, HTTP server configuration, route registration. `cmd/gateway/cors.go`: CORS for the one web origin (`PUBLIC_WEB_ORIGIN`) with credentials, and the Origin check on writes.
+- `cmd/gateway/main.go`: Entry point and HTTP server configuration. `cmd/gateway/routes.go`: every route, public and coach (`coachRoutes`), and `newRouter`. `cmd/gateway/access_test.go`: two coaches over the real router and databases (Phase 5 step 7). `cmd/gateway/cors.go`: CORS for the one web origin (`PUBLIC_WEB_ORIGIN`) with credentials, and the Origin check on writes.
 - `internal/auth/`: JWT (`HS256`) token generation and verification, the session cookie (`session.go`), and the auth middleware.
 - `internal/crypto/`: `Vault` implementation (`vault.go`, `vault_test.go`) performing AES-256-GCM envelope encryption/decryption and key masking.
 - `internal/invites/`: invite codes for sign-up (Phase 5 step 2) and the `gateway invite` command (`cli.go`). Codes are 16 characters of Crockford base32, shown as `XXXX-XXXX-XXXX-XXXX`; only their SHA-256 is stored (`invite_codes`). `Normalize` ignores case, spaces and dashes and reads O, I, L as 0, 1, 1.
@@ -77,6 +77,9 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
    - `build`: 20 per coach per hour, new plans and section changes together (both call the models). Taken after the input and key checks and before the lent key's monthly place; given back when the plan cannot start (lent cap, database error, a change that lost the race). Restoring a version calls no model and is not counted.
    - Over a limit: 429 with `Retry-After` (seconds) and a message with the wait in whole minutes, shown to the coach as is. Redis not answering: 503, nothing done (no limit-free fallback).
    - The client address: the connection's own unless it comes from a proxy in `TRUSTED_PROXIES` (addresses or CIDR ranges, comma-separated, empty by default); then the rightmost `X-Forwarded-For` entry that is not a trusted proxy. Phase 6 sets it to Caddy's address.
+12. **Cross-coach access (Phase 5 step 7)**:
+   - `cmd/gateway/access_test.go` signs two coaches up through the router, gives one of them a key, agent preferences, agent runs, a plan with three revisions and a share link, and calls every route in `coachRoutes` as the other. Routes on another coach's record answer 404, as for a record that does not exist; answers never name the other coach's ids, key or email; and the first coach's own reads are byte for byte the same afterwards. A new coach route fails the test until it has a check there.
+   - It runs on a Postgres database and a MongoDB database of its own (created and dropped by the test), so it can run alongside the store tests, which reset theirs.
 
 ---
 
