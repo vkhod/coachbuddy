@@ -25,6 +25,19 @@ export interface ApiKey {
   updatedAt: string;
 }
 
+/** The server's lent key (Phase 5 step 5); null when the server lends none. Never carries the key. */
+export interface LentKeyStatus {
+  provider: string;
+  providerLabel: string;
+  /** New plans built on it this month (UTC). */
+  used: number;
+  monthlyPlans: number;
+  /** First day of next month, YYYY-MM-DD. */
+  resetsOn: string;
+  /** True when the coach has no key of their own, so plans use the lent key. */
+  inUse: boolean;
+}
+
 export interface Provider {
   id: string;
   label: string;

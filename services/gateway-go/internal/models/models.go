@@ -16,6 +16,17 @@ type Coach struct {
 	CreatedAt               time.Time `json:"createdAt"`
 }
 
+// LentKeyStatus is what a coach sees about the server's lent key (Phase 5
+// step 5). It never carries the key.
+type LentKeyStatus struct {
+	Provider      string `json:"provider"`
+	ProviderLabel string `json:"providerLabel"`
+	Used          int    `json:"used"`         // new plans this month (UTC) on the lent key
+	MonthlyPlans  int    `json:"monthlyPlans"` // the cap
+	ResetsOn      string `json:"resetsOn"`     // first day of next month, YYYY-MM-DD
+	InUse         bool   `json:"inUse"`        // the coach has no key of their own
+}
+
 type LLMAPIKey struct {
 	ID           string    `json:"id"`
 	CoachID      string    `json:"coachId"`

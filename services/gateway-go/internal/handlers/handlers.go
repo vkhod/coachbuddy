@@ -38,7 +38,14 @@ type Store interface {
 	DeleteAPIKey(ctx context.Context, coachID, keyID string) error
 	GetAgentPrefs(ctx context.Context, coachID string) ([]*models.AgentModelPref, error)
 	SaveAgentPrefs(ctx context.Context, coachID string, prefs []models.AgentModelPref) ([]*models.AgentModelPref, error)
-	BuildEphemeralRoutingConfig(ctx context.Context, coachID string) (map[string]models.EphemeralAgentRoute, error)
+	// RoutingFor resolves provider, key and model per agent role; lent is true
+	// when the server's lent key is used (store.ErrNoKey when there is none).
+	RoutingFor(ctx context.Context, coachID string) (routes map[string]models.EphemeralAgentRoute, lent bool, err error)
+	// TakeLentPlan counts a new plan on the lent key (store.ErrLentCapReached at the cap);
+	// ReturnLentPlan gives it back when the plan could not start.
+	TakeLentPlan(ctx context.Context, coachID string, now time.Time) (int, error)
+	ReturnLentPlan(ctx context.Context, coachID string, now time.Time) error
+	LentStatus(ctx context.Context, coachID string, now time.Time) (*models.LentKeyStatus, error)
 	Models() *modelcatalog.Catalog
 
 	CreatePlan(ctx context.Context, doc map[string]interface{}) error
@@ -317,7 +324,16 @@ func (h *APIHandler) ListKeys(w http.ResponseWriter, r *http.Request) {
 	if keys == nil {
 		keys = []*models.LLMAPIKey{}
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"keys": keys})
+	// lentKey is null when the server lends no key.
+	lent, err := h.Store.LentStatus(r.Context(), coachID, time.Now())
+	if err != nil {
+		writeStoreError(w, "lent key status", err)
+		return
+	}
+	if lent != nil {
+		lent.InUse = len(keys) == 0
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"keys": keys, "lentKey": lent})
 }
 
 func (h *APIHandler) SaveKey(w http.ResponseWriter, r *http.Request) {

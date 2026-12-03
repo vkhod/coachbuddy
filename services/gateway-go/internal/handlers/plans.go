@@ -146,10 +146,24 @@ func (h *APIHandler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	routing, err := h.Store.BuildEphemeralRoutingConfig(r.Context(), coachID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Cannot build a plan: "+err.Error())
+	routing, lent, ok := h.resolveRouting(w, r, coachID, "building a plan")
+	if !ok {
 		return
+	}
+	// A new plan on the lent key takes one of the month's places first; it is
+	// given back below if the plan cannot be started.
+	started := time.Now()
+	if lent {
+		if !h.takeLentPlan(w, r, coachID, started) {
+			return
+		}
+	}
+	giveBack := func() {
+		if lent {
+			if err := h.Store.ReturnLentPlan(context.WithoutCancel(r.Context()), coachID, started); err != nil {
+				log.Printf("[gateway] coach %s: lent plan not given back: %v", coachID, err)
+			}
+		}
 	}
 
 	planID, imageRef, now := newID("pl_"), newID("img_"), nowString()
@@ -171,10 +185,12 @@ func (h *APIHandler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 		"updatedAt":     now,
 	}
 	if err := h.Store.SavePlanImage(r.Context(), &models.PlanImage{Ref: imageRef, CoachID: coachID, MimeType: mime, Data: image}); err != nil {
+		giveBack()
 		writeStoreError(w, "save screenshot", err)
 		return
 	}
 	if err := h.Store.CreatePlan(r.Context(), doc); err != nil {
+		giveBack()
 		writeStoreError(w, "create plan", err)
 		return
 	}

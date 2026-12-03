@@ -1,6 +1,7 @@
 # CoachBuddy — Go API Gateway & AES-256-GCM BYOK Key Vault (`gateway-go`)
 
 High-concurrency API Gateway written in **Go**, handling:
+- **Lent key (optional)**: set `LENT_API_KEY` (with `LENT_API_PROVIDER`, default `gemini`, and `LENT_MONTHLY_PLANS`, default 30) and coaches who have saved no key of their own build plans with it, up to that many new plans each per calendar month (UTC), counted in Postgres. Changes to a plan are not counted. The key stays on the server.
 - **Key check**: a coach's provider key is saved only after the provider accepts it in a free test call (listing its models). A rejected key gets a clear message and is not stored.
 - **Coach Authentication**: invite-only registration, login and profile management stored in **PostgreSQL**. The session is a signed JWT (`HS256`) in an httpOnly, Secure, SameSite=Strict cookie (`__Host-cb_session`); JavaScript in the app never sees it. CORS allows only the web app's origin (`PUBLIC_WEB_ORIGIN`). Sign-up needs a single-use invite code made on the server with `gateway invite create` (see "Invite codes" below).
 - **BYOK (Bring Your Own Key) Security Vault**: **AES-256-GCM** envelope encryption (`internal/crypto/vault.go`) with random 12-byte nonces per key, masking keys (`sk-p••••9x8Z`) on all API responses, and decrypting keys strictly in-memory for ephemeral dispatch to the Python Google ADK Multi-Agent service.

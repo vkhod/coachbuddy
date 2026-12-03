@@ -65,6 +65,11 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
    - Only the status is used: 200 saves the key; 400, 401 and 403 answer 400 "<Provider> did not accept this key" (Gemini answers a bad key with 400 `API_KEY_INVALID`); 429 answers 503; anything else, a timeout or a network error answers 502. In every case but 200 nothing is saved. The provider's error text is never passed on or logged (OpenAI's repeats part of the key), and the key never goes in a URL.
    - The check does not prove the account has credit; a key without quota fails at the first plan, with the provider's reason on the failed section. Keys saved before this step are not checked again.
    - Tests never reach a provider: `newTestAPIHandler` sets `api.KeyCheck` to a stub, and `keycheck_test.go` uses httptest servers. A provider added to `models.json` needs a case in `keycheck.Check` and a base URL (a test fails otherwise).
+10. **Lent key (Phase 5 step 5)**:
+   - Optional, from the environment only: `LENT_API_KEY` (empty: off), `LENT_API_PROVIDER` (default `gemini`, must be in `models.json`), `LENT_MONTHLY_PLANS` (default 30). Set once at start with `store.SetLentKey`; never stored in a database, logged or returned.
+   - `store.RoutingFor` decides the keys for every model call: a coach with saved keys always uses them (`store.ErrKeyUnusable` when none can be used, never the lent key); a coach with no saved key gets the lent key with its provider's default model for every role; otherwise `store.ErrNoKey`. Handlers answer 400 for both errors ("Add an AI key in Settings before ..."), without the coach id.
+   - Only new plans are counted (`lent_key_usage`, one row per coach and month, UTC, migration `00003`). `TakeLentPlan` checks the cap and counts in one `INSERT ... ON CONFLICT DO UPDATE ... WHERE plans < cap`, so plans started at once cannot pass the cap; at the cap `POST /api/v1/plans` answers 429 with the number and the day it resets. A plan that cannot be started (screenshot or plan not saved) is given back with `ReturnLentPlan`; a plan that starts and then fails is not. Changes to a plan (regenerate) use the lent key without counting.
+   - `GET /api/v1/settings/keys` adds `lentKey`: `{provider, providerLabel, used, monthlyPlans, resetsOn, inUse}` or `null`; `inUse` is true when the coach has no key of their own.
 
 ---
 

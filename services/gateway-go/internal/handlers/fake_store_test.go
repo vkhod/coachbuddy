@@ -26,8 +26,12 @@ type fakeStore struct {
 	subscribers map[string][]chan string
 	routes      map[string]models.EphemeralAgentRoute
 	savedKeys   map[string]string // provider -> key saved through SaveAPIKey
-	invites     map[string]bool   // open invite codes
-	coaches     map[string]bool   // registered emails
+	routingErr  error             // RoutingFor fails with it (store.ErrNoKey, ...)
+	lentOn      bool              // RoutingFor answers with the lent key
+	lentCap     int
+	lentUsed    map[string]int  // coach -> lent plans this month
+	invites     map[string]bool // open invite codes
+	coaches     map[string]bool // registered emails
 	fail        error
 	pingErrs    map[string]error
 	// Errors for a single call, to fail one step while the others work.
@@ -56,6 +60,7 @@ func newFakeStore() *fakeStore {
 		pingErrs:  map[string]error{},
 		invites:   map[string]bool{},
 		savedKeys: map[string]string{},
+		lentUsed:  map[string]int{},
 		coaches:   map[string]bool{},
 	}
 }
@@ -107,8 +112,19 @@ func (f *fakeStore) SaveAPIKey(_ context.Context, coachID, provider, key string,
 	f.savedKeys[provider] = key
 	return &models.LLMAPIKey{ID: "key-" + provider, CoachID: coachID, Provider: provider, IsPrimary: primary}, nil
 }
-func (f *fakeStore) ListAPIKeys(context.Context, string) ([]*models.LLMAPIKey, error) {
-	return nil, errNotInFake
+
+// ListAPIKeys lists the keys saved through SaveAPIKey.
+func (f *fakeStore) ListAPIKeys(_ context.Context, coachID string) ([]*models.LLMAPIKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	var out []*models.LLMAPIKey
+	for p := range f.savedKeys {
+		out = append(out, &models.LLMAPIKey{ID: "key-" + p, CoachID: coachID, Provider: p})
+	}
+	return out, nil
 }
 func (f *fakeStore) DeleteAPIKey(context.Context, string, string) error { return errNotInFake }
 func (f *fakeStore) GetAgentPrefs(context.Context, string) ([]*models.AgentModelPref, error) {
@@ -120,11 +136,46 @@ func (f *fakeStore) SaveAgentPrefs(context.Context, string, []models.AgentModelP
 
 func (f *fakeStore) Models() *modelcatalog.Catalog { return modelcatalog.Embedded() }
 
-func (f *fakeStore) BuildEphemeralRoutingConfig(context.Context, string) (map[string]models.EphemeralAgentRoute, error) {
+// RoutingFor answers f.routes; f.routingErr or f.fail fail it; f.lentOn
+// makes it the lent key.
+func (f *fakeStore) RoutingFor(context.Context, string) (map[string]models.EphemeralAgentRoute, bool, error) {
 	if f.fail != nil {
-		return nil, f.fail
+		return nil, false, f.fail
 	}
-	return f.routes, nil
+	if f.routingErr != nil {
+		return nil, false, f.routingErr
+	}
+	return f.routes, f.lentOn, nil
+}
+
+// TakeLentPlan counts in f.lentUsed up to f.lentCap.
+func (f *fakeStore) TakeLentPlan(_ context.Context, coachID string, _ time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lentUsed[coachID] >= f.lentCap {
+		return 0, store.ErrLentCapReached
+	}
+	f.lentUsed[coachID]++
+	return f.lentUsed[coachID], nil
+}
+
+func (f *fakeStore) ReturnLentPlan(_ context.Context, coachID string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lentUsed[coachID] > 0 {
+		f.lentUsed[coachID]--
+	}
+	return nil
+}
+
+func (f *fakeStore) LentStatus(_ context.Context, coachID string, _ time.Time) (*models.LentKeyStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.lentOn {
+		return nil, nil
+	}
+	return &models.LentKeyStatus{Provider: "gemini", ProviderLabel: "Google Gemini", Used: f.lentUsed[coachID],
+		MonthlyPlans: f.lentCap, ResetsOn: "2027-01-01"}, nil
 }
 
 // copyDoc round-trips through JSON, as a real database would.

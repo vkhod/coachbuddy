@@ -108,6 +108,93 @@ func TestIntegration_Coaches(t *testing.T) {
 	}
 }
 
+func TestIntegration_LentKey(t *testing.T) {
+	ds := openTestStore(t)
+	ctx := context.Background()
+	a := newCoach(t, ds, "lent-a@box.com")
+	b := newCoach(t, ds, "lent-b@box.com")
+
+	if st, err := ds.LentStatus(ctx, a.ID, time.Now()); err != nil || st != nil {
+		t.Fatalf("no lent key: want nil status, got %+v, %v", st, err)
+	}
+	if err := ds.SetLentKey(LentKey{Provider: "groq", Key: "x", MonthlyPlans: 3}); err == nil {
+		t.Error("a provider outside the model list must be refused")
+	}
+	if err := ds.SetLentKey(LentKey{Provider: " Gemini ", Key: " AIza-lent ", MonthlyPlans: 3}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A coach with no key gets the lent key, default model, every role.
+	routes, lent, err := ds.RoutingFor(ctx, a.ID)
+	if err != nil || !lent || len(routes) != len(AgentRoles) {
+		t.Fatalf("lent routing: %v %v %v", routes, lent, err)
+	}
+	for role, r := range routes {
+		if r.Provider != "gemini" || r.APIKey != "AIza-lent" || r.Model != "gemini/gemini-3.8-flash" {
+			t.Errorf("%s: %+v", role, r)
+		}
+	}
+
+	// Three plans in December, the fourth refused; b counts separately;
+	// January starts again.
+	dec := time.Date(2026, 12, 31, 23, 30, 0, 0, time.UTC)
+	for want := 1; want <= 3; want++ {
+		if used, err := ds.TakeLentPlan(ctx, a.ID, dec); err != nil || used != want {
+			t.Fatalf("plan %d: used %d, %v", want, used, err)
+		}
+	}
+	if _, err := ds.TakeLentPlan(ctx, a.ID, dec); !errors.Is(err, ErrLentCapReached) {
+		t.Fatalf("fourth plan: want ErrLentCapReached, got %v", err)
+	}
+	if used, err := ds.TakeLentPlan(ctx, b.ID, dec); err != nil || used != 1 {
+		t.Errorf("other coach: used %d, %v", used, err)
+	}
+	st, err := ds.LentStatus(ctx, a.ID, dec)
+	if err != nil || st.Used != 3 || st.MonthlyPlans != 3 || st.ResetsOn != "2027-01-01" || st.ProviderLabel != "Google Gemini" {
+		t.Errorf("status: %+v, %v", st, err)
+	}
+	jan := dec.Add(time.Hour)
+	if used, err := ds.TakeLentPlan(ctx, a.ID, jan); err != nil || used != 1 {
+		t.Errorf("new month: used %d, %v", used, err)
+	}
+
+	// A plan that could not start is given back, never below zero.
+	if err := ds.ReturnLentPlan(ctx, a.ID, dec); err != nil {
+		t.Fatal(err)
+	}
+	if used, err := ds.TakeLentPlan(ctx, a.ID, dec); err != nil || used != 3 {
+		t.Errorf("after a return: used %d, %v", used, err)
+	}
+
+	// Ten plans started at once with two places left: exactly two pass.
+	c := newCoach(t, ds, "lent-c@box.com")
+	ds.lent.MonthlyPlans = 2
+	results := make(chan error, 10)
+	for i := 0; i < 10; i++ {
+		go func() { _, err := ds.TakeLentPlan(ctx, c.ID, dec); results <- err }()
+	}
+	ok := 0
+	for i := 0; i < 10; i++ {
+		if err := <-results; err == nil {
+			ok++
+		} else if !errors.Is(err, ErrLentCapReached) {
+			t.Errorf("unexpected: %v", err)
+		}
+	}
+	if ok != 2 {
+		t.Errorf("%d plans passed a cap of 2", ok)
+	}
+
+	// Once the coach saves a key of their own, the lent key is not used.
+	if _, err := ds.SaveAPIKey(ctx, a.ID, "openai", "sk-own", true); err != nil {
+		t.Fatal(err)
+	}
+	routes, lent, err = ds.RoutingFor(ctx, a.ID)
+	if err != nil || lent || routes["parser"].APIKey != "sk-own" {
+		t.Errorf("own key: lent %v, %+v, %v", lent, routes["parser"], err)
+	}
+}
+
 func TestIntegration_RegisterCoachWithInvite(t *testing.T) {
 	ds := openTestStore(t)
 	ctx := context.Background()
@@ -208,9 +295,9 @@ func TestIntegration_KeysPrefsAndRouting(t *testing.T) {
 		t.Fatalf("clear parser: want only warmup left, got %+v, %v", cleared, err)
 	}
 
-	routes, err := ds.BuildEphemeralRoutingConfig(ctx, a.ID)
-	if err != nil {
-		t.Fatal(err)
+	routes, lent, err := ds.RoutingFor(ctx, a.ID)
+	if err != nil || lent {
+		t.Fatalf("own keys: lent %v, %v", lent, err)
 	}
 	if r := routes["warmup"]; r.APIKey != "AIza-second" || r.Model != "gemini/gemini-3.5-flash-lite" {
 		t.Errorf("warmup route: %+v", r)
@@ -223,8 +310,8 @@ func TestIntegration_KeysPrefsAndRouting(t *testing.T) {
 	if err := ds.DeleteAPIKey(ctx, b.ID, g.ID); !errors.Is(err, ErrKeyNotFound) {
 		t.Errorf("delete by other coach: want ErrKeyNotFound, got %v", err)
 	}
-	if _, err := ds.BuildEphemeralRoutingConfig(ctx, b.ID); err == nil {
-		t.Error("routing for a coach without keys must fail")
+	if _, _, err := ds.RoutingFor(ctx, b.ID); !errors.Is(err, ErrNoKey) {
+		t.Errorf("routing for a coach without keys and no lent key: want ErrNoKey, got %v", err)
 	}
 	if err := ds.DeleteAPIKey(ctx, a.ID, g.ID); err != nil {
 		t.Errorf("delete by owner: %v", err)

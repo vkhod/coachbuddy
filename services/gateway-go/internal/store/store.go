@@ -87,6 +87,7 @@ type DataStore struct {
 	mongo  *mongo.Client
 	db     *mongo.Database
 	redis  *redis.Client
+	lent   *LentKey // nil when the server lends no key (SetLentKey)
 }
 
 // Open connects to all three databases and pings each one. It returns an error
@@ -502,19 +503,6 @@ func (ds *DataStore) SaveAgentPrefs(ctx context.Context, coachID string, prefs [
 	return ds.GetAgentPrefs(ctx, coachID)
 }
 
-// BuildEphemeralRoutingConfig decrypts the coach's keys in memory for a single agent run.
-func (ds *DataStore) BuildEphemeralRoutingConfig(ctx context.Context, coachID string) (map[string]models.EphemeralAgentRoute, error) {
-	keys, err := ds.ListAPIKeys(ctx, coachID)
-	if err != nil {
-		return nil, err
-	}
-	prefs, err := ds.GetAgentPrefs(ctx, coachID)
-	if err != nil {
-		return nil, err
-	}
-	return buildRoutes(ds.vault, ds.models, coachID, keys, prefs)
-}
-
 // buildRoutes resolves a provider, key and model for every agent role.
 //
 // A role uses its own saved choice, else the "global" one, when that choice is still
@@ -539,7 +527,7 @@ func buildRoutes(vault *crypto.Vault, catalog *modelcatalog.Catalog, coachID str
 		}
 	}
 	if primaryKey == "" {
-		return nil, fmt.Errorf("no valid LLM API key for coach %s (supported providers: %s)", coachID, strings.Join(catalog.ProviderIDs(), ", "))
+		return nil, fmt.Errorf("%w (supported providers: %s); save the key again in Settings", ErrKeyUnusable, strings.Join(catalog.ProviderIDs(), ", "))
 	}
 	primaryModel, _ := catalog.DefaultFor(primaryProvider)
 

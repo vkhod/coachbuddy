@@ -179,9 +179,10 @@ func (h *APIHandler) RegenerateSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	coachID := auth.GetCoachID(r.Context())
-	routing, err := h.Store.BuildEphemeralRoutingConfig(r.Context(), coachID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Cannot change the plan: "+err.Error())
+	// A change on the lent key is not counted against the monthly plans
+	// (Phase 5 step 5); the hourly limit in step 6 bounds changes.
+	routing, _, ok := h.resolveRouting(w, r, coachID, "changing a plan")
+	if !ok {
 		return
 	}
 	h.ensureFirstRevision(r.Context(), doc)

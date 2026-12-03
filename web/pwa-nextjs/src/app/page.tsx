@@ -7,6 +7,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AppHeader, CameraIcon, ClassLength, ErrorNote, Screen } from "@/components/ui";
 import { ApiError, createPlan, listKeys } from "@/lib/api";
+import type { LentKeyStatus } from "@/lib/gateway-types";
+import { lentLine, lentUsedUp } from "@/lib/lent";
 import { toUploadDataUrl } from "@/lib/image";
 import { useCoach } from "@/lib/useCoach";
 import { OFFLINE_BUILD_NOTE, useOnline } from "@/lib/online";
@@ -25,6 +27,7 @@ export default function CapturePage() {
   const [comment, setComment] = useState("");
   const [minutes, setMinutes] = useState<number | null>(null);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
+  const [lent, setLent] = useState<LentKeyStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const online = useOnline();
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +36,10 @@ export default function CapturePage() {
     if (!coach) return;
     setMinutes((m) => m ?? coach.defaultClassDurationMin ?? 60);
     listKeys()
-      .then((keys) => setHasKey(keys.length > 0))
+      .then(({ keys, lentKey }) => {
+        setHasKey(keys.length > 0);
+        setLent(lentKey?.inUse ? lentKey : null);
+      })
       .catch(() => setHasKey(null));
   }, [coach]);
 
@@ -89,11 +95,19 @@ export default function CapturePage() {
 
         {!online && <p className="mb-0 mt-4 border-l-2 border-ink pl-3 text-base">{OFFLINE_BUILD_NOTE}</p>}
         {coachError && online && <ErrorNote message={coachError} onRetry={() => window.location.reload()} />}
-        {hasKey === false && (
+        {hasKey === false && !lent && (
           <p className="mb-0 mt-4 border-l-2 border-ink pl-3 text-base">
             Add your AI key before the first plan.{" "}
             <Link href="/welcome" className="lnk">
               Add key
+            </Link>
+          </p>
+        )}
+        {hasKey === false && lent && (
+          <p className="mb-0 mt-4 border-l-2 border-ink pl-3 text-base">
+            {lentLine(lent)}{" "}
+            <Link href="/settings" className="lnk">
+              {lentUsedUp(lent) ? "Open Settings" : "Add your own key"}
             </Link>
           </p>
         )}
@@ -154,10 +168,12 @@ export default function CapturePage() {
 
             <div className="min-h-6 flex-1" />
             {error && <ErrorNote message={error} />}
-            <button type="button" onClick={build} disabled={busy || !minutes || !online} className="btn-primary mt-4">
+            <button type="button" onClick={build} disabled={busy || !minutes || !online || (lent !== null && lentUsedUp(lent))} className="btn-primary mt-4">
               {busy ? "Sending" : "Build plan"}
             </button>
-            <p className="mb-0 mt-2.5 text-sm text-sub">Building needs a connection.</p>
+            <p className="mb-0 mt-2.5 text-sm text-sub">
+              {lent && lentUsedUp(lent) ? "The shared key is used up for this month." : "Building needs a connection."}
+            </p>
           </>
         )}
         {!image && error && <ErrorNote message={error} />}
