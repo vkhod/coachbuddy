@@ -146,45 +146,9 @@ func main() {
 	api := handlers.NewAPIHandler(ds, tm, agentsURL, mcpRustURL, shareBaseURL, internalToken)
 	api.ClientIP = clients.Key
 
-	mux := http.NewServeMux()
-
-	// Public routes
-	mux.HandleFunc("GET /health", api.Health)
-	mux.HandleFunc("POST /api/v1/auth/register", api.Register)
-	mux.HandleFunc("POST /api/v1/auth/login", api.Login)
-	mux.HandleFunc("POST /api/v1/auth/logout", api.Logout)
-	mux.HandleFunc("GET /api/v1/share/{code}", api.ResolveShareLink)
-
-	// Authenticated routes: a valid session cookie is required
-	authMux := http.NewServeMux()
-	authMux.HandleFunc("GET /api/v1/auth/me", api.GetMe)
-	authMux.HandleFunc("PUT /api/v1/auth/profile", api.UpdateProfile)
-
-	authMux.HandleFunc("GET /api/v1/settings/keys", api.ListKeys)
-	authMux.HandleFunc("POST /api/v1/settings/keys", api.SaveKey)
-	authMux.HandleFunc("DELETE /api/v1/settings/keys/{id}", api.DeleteKey)
-
-	authMux.HandleFunc("GET /api/v1/settings/models", api.ListModels)
-	authMux.HandleFunc("GET /api/v1/settings/agents", api.GetAgentPrefs)
-	authMux.HandleFunc("PUT /api/v1/settings/agents", api.SaveAgentPrefs)
-	authMux.HandleFunc("GET /api/v1/settings/runs", api.ListAgentRuns)
-
-	authMux.HandleFunc("POST /api/v1/plans", api.CreatePlan)
-	authMux.HandleFunc("GET /api/v1/plans", api.ListPlans)
-	authMux.HandleFunc("GET /api/v1/plans/{id}", api.GetPlan)
-	authMux.HandleFunc("DELETE /api/v1/plans/{id}", api.DeletePlan)
-	authMux.HandleFunc("GET /api/v1/plans/{id}/events", api.StreamPlanEvents)
-	authMux.HandleFunc("POST /api/v1/plans/{id}/share", api.CreateShareLink)
-	authMux.HandleFunc("POST /api/v1/plans/{id}/sections/{section}/regenerate", api.RegenerateSection)
-	authMux.HandleFunc("GET /api/v1/plans/{id}/revisions", api.ListRevisions)
-	authMux.HandleFunc("GET /api/v1/plans/{id}/revisions/{n}", api.GetRevision)
-	authMux.HandleFunc("POST /api/v1/plans/{id}/revisions/{n}/restore", api.RestoreRevision)
-
-	mux.Handle("/api/v1/", tm.Middleware()(authMux))
-
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           corsMiddleware(origin, mux),
+		Handler:           newRouter(api, tm, origin),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
