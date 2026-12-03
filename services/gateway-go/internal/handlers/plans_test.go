@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coachbuddy/gateway-go/internal/store"
 )
 
 // A 1x1 PNG, as the browser would send it.
@@ -197,11 +199,21 @@ func TestCreatePlan_BadInputIs400AndSavesNothing(t *testing.T) {
 }
 
 func TestCreatePlan_NoUsableKeyIs400(t *testing.T) {
+	for name, err := range map[string]error{"no key": store.ErrNoKey, "unusable key": store.ErrKeyUnusable} {
+		api, ds := newTestAPIHandler(t)
+		ds.routingErr = err
+		rr, _ := startPlan(t, api, "coach-alpha", createBody(""))
+		if rr.Code != http.StatusBadRequest || strings.Contains(rr.Body.String(), "coach-alpha") {
+			t.Errorf("%s: expected 400 without the coach id, got %d %s", name, rr.Code, rr.Body)
+		}
+		if len(ds.plans) != 0 {
+			t.Errorf("%s: nothing may be saved", name)
+		}
+	}
 	api, ds := newTestAPIHandler(t)
-	ds.fail = errDBDown // BuildEphemeralRoutingConfig fails first
-	rr, _ := startPlan(t, api, "coach-alpha", createBody(""))
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d", rr.Code)
+	ds.fail = errDBDown // RoutingFor fails first
+	if rr, _ := startPlan(t, api, "coach-alpha", createBody("")); rr.Code != http.StatusInternalServerError {
+		t.Errorf("database error: expected 500, got %d", rr.Code)
 	}
 }
 

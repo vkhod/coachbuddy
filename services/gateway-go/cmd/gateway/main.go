@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -113,6 +114,21 @@ func main() {
 	})
 	if err != nil {
 		log.Fatalf("Cannot start without the databases: %v", err)
+	}
+
+	// Lent key (Phase 5 step 5): optional. With LENT_API_KEY set, coaches who
+	// have saved no key of their own build plans with it, up to
+	// LENT_MONTHLY_PLANS new plans each per calendar month (UTC).
+	if key := os.Getenv("LENT_API_KEY"); key != "" {
+		plans, err := strconv.Atoi(envOrDefault("LENT_MONTHLY_PLANS", "30"))
+		if err != nil {
+			log.Fatalf("LENT_MONTHLY_PLANS must be a whole number: %v", err)
+		}
+		lk := store.LentKey{Provider: envOrDefault("LENT_API_PROVIDER", "gemini"), Key: key, MonthlyPlans: plans}
+		if err := ds.SetLentKey(lk); err != nil {
+			log.Fatalf("lent key: %v", err)
+		}
+		log.Printf("Lent key on: %s, %d new plans per coach per month", lk.Provider, plans)
 	}
 	defer ds.Close()
 	tm, err := auth.NewTokenManager(jwtSecret)

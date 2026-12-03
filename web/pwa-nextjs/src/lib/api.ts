@@ -13,8 +13,7 @@ import type {
   Coach,
   CreatePlanResponse,
   ModelCatalog,
-  ShareLink,
-} from "./gateway-types";
+  ShareLink, LentKeyStatus } from "./gateway-types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/$/, "");
 
@@ -90,7 +89,12 @@ export const updateProfile = (body: { displayName: string; boxName: string; defa
 
 // --- Keys and models ---
 
-export const listKeys = () => request<{ keys: ApiKey[] | null }>("/api/v1/settings/keys").then((r) => r.keys ?? []);
+/** The coach's own keys, and the server's lent key status (null when there is none). */
+export const listKeys = () =>
+  request<{ keys: ApiKey[] | null; lentKey?: LentKeyStatus | null }>("/api/v1/settings/keys").then((r) => ({
+    keys: r.keys ?? [],
+    lentKey: r.lentKey ?? null,
+  }));
 
 export const saveKey = (provider: string, apiKey: string) =>
   request<{ key: ApiKey }>("/api/v1/settings/keys", {

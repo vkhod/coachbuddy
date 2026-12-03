@@ -7,10 +7,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { useBrand } from "@/components/Brand";
 import { KeyForm } from "@/components/KeyForm";
+import { lentLine, resetDay } from "@/lib/lent";
 import { ModelSettings } from "@/components/ModelSettings";
 import { BackHeader, ClassLength, ErrorNote, Screen } from "@/components/ui";
 import { ApiError, deleteKey, listKeys, listModels, logout, updateProfile } from "@/lib/api";
-import type { ApiKey, ModelCatalog } from "@/lib/gateway-types";
+import type { ApiKey, ModelCatalog, LentKeyStatus } from "@/lib/gateway-types";
 import { dropKeptPages } from "@/components/ServiceWorker";
 import { clearOffline } from "@/lib/offline";
 import { useCoach } from "@/lib/useCoach";
@@ -37,6 +38,7 @@ export default function SettingsPage() {
   const [profileError, setProfileError] = useState<string | null>(null);
 
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
+  const [lent, setLent] = useState<LentKeyStatus | null>(null);
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [replacing, setReplacing] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
@@ -72,7 +74,8 @@ export default function SettingsPage() {
     setKeyError(null);
     Promise.all([listKeys(), listModels()])
       .then(([k, c]) => {
-        setKeys(k);
+        setKeys(k.keys);
+        setLent(k.lentKey);
         setCatalog(c);
       })
       .catch((e) => setKeyError(msg(e)));
@@ -156,7 +159,12 @@ export default function SettingsPage() {
           )}
           {keys && (!primary || replacing) && (
             <div className="pt-3">
-              {!primary && <p className="mb-3 mt-0 text-base">No key yet. Plans are built with your own AI provider key.</p>}
+              {!primary && !lent && <p className="mb-3 mt-0 text-base">No key yet. Plans are built with your own AI provider key.</p>}
+              {!primary && lent && (
+                <p className="mb-3 mt-0 border-l-2 border-ink pl-3 text-base">
+                  {lentLine(lent)} Resets on {resetDay(lent)}. Your own key below takes over from it.
+                </p>
+              )}
               <KeyForm
                 submitLabel="Save key"
                 onSaved={() => {
