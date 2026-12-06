@@ -1,0 +1,48 @@
+# Coach Buddy on the server (Phase 6): the images CI pushed to GHCR, by git SHA.
+# Used only by deploy/deploy.sh, together with compose.yml:
+#   IMAGE_TAG=<sha> docker compose -p coachbuddy-<env> --env-file .env \
+#     -f compose.yml -f compose.prod.yml up -d --no-build
+# The values per environment (ports, subnet, origin) come from that
+# environment's .env; see deploy/env.example.
+
+services:
+  postgres:
+    mem_limit: 192m
+    # Small shared buffers for a small database on a 4 GB server.
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=40"]
+
+  mongodb:
+    # The WiredTiger cache is capped at 0.25 GB in compose.yml.
+    mem_limit: 512m
+
+  redis:
+    # maxmemory 64mb in compose.yml.
+    mem_limit: 96m
+
+  mcp-rust:
+    image: ghcr.io/vkhod/coachbuddy/mcp-rust:${IMAGE_TAG:?IMAGE_TAG is the git SHA to run}
+    mem_limit: 64m
+
+  agents-python:
+    image: ghcr.io/vkhod/coachbuddy/agents-python:${IMAGE_TAG:?IMAGE_TAG is the git SHA to run}
+    mem_limit: 640m
+
+  gateway-go:
+    image: ghcr.io/vkhod/coachbuddy/gateway-go:${IMAGE_TAG:?IMAGE_TAG is the git SHA to run}
+    mem_limit: 96m
+    # Caddy on the host reaches the gateway here (/api/* of the site).
+    ports: ["127.0.0.1:${GATEWAY_HOST_PORT:?set GATEWAY_HOST_PORT in .env}:8080"]
+
+  pwa-nextjs:
+    image: ghcr.io/vkhod/coachbuddy/pwa-nextjs:${IMAGE_TAG:?IMAGE_TAG is the git SHA to run}
+    mem_limit: 256m
+    # Caddy on the host reaches the web app here (everything but /api/*).
+    ports: ["127.0.0.1:${WEB_HOST_PORT:?set WEB_HOST_PORT in .env}:3000"]
+
+# A fixed subnet per environment, so the gateway can trust exactly the
+# addresses Caddy's requests arrive from (TRUSTED_PROXIES in .env).
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${CB_SUBNET:?set CB_SUBNET in .env}

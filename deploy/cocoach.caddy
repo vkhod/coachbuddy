@@ -1,0 +1,43 @@
+# Coach Buddy sites for the server's Caddy (Phase 6). Installed as
+# /etc/caddy/conf.d/cocoach.caddy; the main Caddyfile (owned by the wod2beats
+# deploy) imports /etc/caddy/conf.d/*.caddy. Validate before every reload:
+#   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#
+# One origin per environment: /api/* goes to the gateway, everything else to
+# the web app, so the session cookie and the event stream stay same-origin.
+# Caddy replaces any X-Forwarded-For a client sends with the address it saw;
+# the gateway trusts that header only from the environment's own subnet
+# (TRUSTED_PROXIES), for the sign-in limit per address.
+
+(cocoach_routes) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	handle /api/* {
+		# flush_interval -1: plan progress events go out as they happen.
+		reverse_proxy 127.0.0.1:{args[0]} {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:{args[1]}
+	}
+}
+
+cocoach.vkhod.dev {
+	import cocoach_routes 8242 8241
+}
+
+# Staging: started on demand by the deploy workflow, behind a password. The
+# credentials live only on the server, in /etc/caddy/cocoach-staging.auth:
+#   basic_auth {
+#   	coach <hash from: caddy hash-password>
+#   }
+cocoach-staging.vkhod.dev {
+	import /etc/caddy/cocoach-staging.auth
+	import cocoach_routes 8252 8251
+}
