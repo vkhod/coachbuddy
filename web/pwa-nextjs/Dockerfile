@@ -8,7 +8,9 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
-# Baked in at build time for now; replaced by same-origin /api routing in Phase 6.
+# Baked in at build time. The images pushed to GHCR are built with "/": the app calls
+# /api/... on its own origin, which Caddy sends to the gateway (Phase 6). Local
+# Docker Compose keeps http://localhost:8080.
 ARG NEXT_PUBLIC_API_URL=http://localhost:8080
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 RUN npm run build
