@@ -185,6 +185,20 @@ jobs:
             echo "$k=ci-placeholder" >> ci.env
           done
           docker compose --env-file ci.env -f compose.yml -f compose.dev.yml config --quiet
+      - name: Validate compose.yml with compose.prod.yml (server)
+        run: |
+          printf '%s\n' IMAGE_TAG=0000000000000000000000000000000000000000 WEB_HOST_PORT=8241 \
+            GATEWAY_HOST_PORT=8242 CB_SUBNET=172.31.241.0/24 >> ci.env
+          docker compose --env-file ci.env -f compose.yml -f compose.prod.yml config --quiet
+      - name: Deploy script (shellcheck and tests)
+        run: |
+          shellcheck deploy/deploy.sh deploy/test-deploy.sh
+          deploy/test-deploy.sh
+      - name: Caddy file
+        run: >
+          docker run --rm -v "$PWD/deploy:/d:ro" caddy:2 sh -c
+          'printf "basic_auth {\n\tci \$2a\$14\$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG\n}\n" > /etc/caddy/cocoach-staging.auth
+          && caddy validate --adapter caddyfile --config /d/cocoach.caddy'
 
   secrets:
     name: secret scan (gitleaks)
