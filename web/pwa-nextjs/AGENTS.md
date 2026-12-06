@@ -43,7 +43,7 @@ This directory contains `pwa-nextjs` (`:3000`), the TypeScript + Next.js 16 (App
 3. **BYOK Vault Safety**:
    - Never store raw LLM API keys in `localStorage` after saving to the vault; send them to `gateway-go` (`:8080`) for AES-256-GCM encryption and display only masked key badges returned by the API.
 4. **No Client-Side Fallbacks**:
-   - If `gateway-go` (`NEXT_PUBLIC_API_URL`, default `http://localhost:8080`) is unreachable or returns an error, show the error with a retry action. Never build, preview or store a locally generated plan, API key or share link.
+   - If `gateway-go` (`NEXT_PUBLIC_API_URL`, default `http://localhost:8080`; `/` in the GHCR image, for the same-origin `/api` behind Caddy) is unreachable or returns an error, show the error with a retry action. Never build, preview or store a locally generated plan, API key or share link.
    - The old `api.ts` with its local plan builder was removed in Phase 3 step 3; do not add fallbacks back.
 
 ---
