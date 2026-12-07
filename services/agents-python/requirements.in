@@ -3,8 +3,8 @@
 # google-adk, litellm and mcp move together: check the ADK release notes first
 # (see claude/coach-buddy-adk-capability-report.md in the project for why litellm is above
 # the range ADK's own extras declare).
-fastapi>=0.115.0
-uvicorn[standard]>=0.32.0
+fastapi>=0.165.1
+uvicorn[standard]>=0.55.0
 pydantic>=2.9.0
 redis>=5.2.0
 google-adk==2.14.1
