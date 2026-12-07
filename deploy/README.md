@@ -41,6 +41,15 @@ Run as your admin user. Nothing here touches the other projects except the one
    sudo install -d -o cbdeploy -g cbdeploy -m 750 /opt/coachbuddy/{bin,prod,staging,branding}
    sudo install -o root -g root -m 755 deploy/deploy.sh /opt/coachbuddy/bin/deploy.sh
    ```
+   The server needs no clone of the repo: download `deploy.sh` at the commit
+   you deploy and compare its hash with your local copy
+   (`git show <SHA>:deploy/deploy.sh | sha256sum`) before installing it:
+   ```bash
+   curl -fsSL -o /tmp/deploy.sh \
+     https://raw.githubusercontent.com/vkhod/coachbuddy/<full SHA>/deploy/deploy.sh
+   sha256sum /tmp/deploy.sh
+   sudo install -o root -g root -m 755 /tmp/deploy.sh /opt/coachbuddy/bin/deploy.sh && rm /tmp/deploy.sh
+   ```
    Being in the `docker` group is as powerful as root; the forced command below
    is what limits the key to `deploy.sh`.
 
@@ -88,14 +97,19 @@ Run as your admin user. Nothing here touches the other projects except the one
    ```
 
 8. **First deploy by hand**, with the SHA of a merge to `main` whose four
-   `publish` jobs are green:
+   `publish` jobs are green. Run it from a folder `cbdeploy` can read, such as
+   its home: Docker Compose reads the current folder, and from `/root` it
+   stops with `stat .: permission denied`.
    ```bash
+   cd /opt/coachbuddy
    sudo -u cbdeploy /opt/coachbuddy/bin/deploy.sh deploy prod <full SHA>
    sudo -u cbdeploy /opt/coachbuddy/bin/deploy.sh status prod
    docker exec coachbuddy-prod-gateway-go-1 /app/gateway invite create -note "first coach"
    ```
 
 ## Everyday use
+
+By hand, as `cbdeploy` from `/opt/coachbuddy` (see step 8):
 
 ```bash
 deploy.sh deploy prod <SHA>     # also how to roll back: deploy an earlier SHA
