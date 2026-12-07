@@ -76,6 +76,7 @@ Each service directory contains its own scoped `AGENTS.md` with stack-specific c
 
 - **Required checks on `main`** (ruleset `protect-main`): `agents-python (Python)`, `compose files`, `gateway-go (Go)`, `mcp-rust (Rust)`, `pwa-nextjs (Next.js)`, `schema (contract)`, `secret scan (gitleaks)`. The Docker build jobs in `docker-build.yml` (`changed services`, `docker build (<service>)`) are not required on purpose, because they are path-filtered.
 - **Images**: every merge to `main` builds all four images and pushes them to GHCR as `ghcr.io/vkhod/coachbuddy/<service>:<full git SHA>` (`publish (<service>)` in `docker-build.yml`, Phase 6 step 1). The web image is built with `NEXT_PUBLIC_API_URL=/`: it calls `/api/...` on its own origin, which Caddy sends to the gateway, so the same image serves staging and production.
+- **Deploys** (`deploy.yml`, Phase 6 step 4): after the images of a merge are published, staging gets that SHA, production gets it after the owner approves (GitHub Environment `production`), then staging is stopped. Rollback and manual deploys: run the workflow by hand with a SHA. Server side: `deploy/README.md`.
 - Every change goes through a pull request; the owner reviews and merges. One planned step per pull request, with the decisions made in it listed in the body for review.
 - **Tests never call a real LLM.** They use recorded answers (`services/agents-python/tests/recordings/`). Live checks are manual, with a call budget agreed in advance.
 - **Dependabot** opens grouped pull requests every Monday (`.github/dependabot.yml`):
