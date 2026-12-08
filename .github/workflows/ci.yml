@@ -192,7 +192,7 @@ jobs:
           docker compose --env-file ci.env -f compose.yml -f compose.prod.yml config --quiet
       - name: Deploy script (shellcheck and tests)
         run: |
-          shellcheck deploy/deploy.sh deploy/test-deploy.sh
+          shellcheck deploy/deploy.sh deploy/test-deploy.sh .github/scripts/remote.sh
           deploy/test-deploy.sh
       - name: Caddy file
         run: >

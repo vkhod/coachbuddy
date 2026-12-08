@@ -1,0 +1,159 @@
+# Deploys to the server (Phase 6 step 4).
+#
+# After every merge to main, once "Docker build" has pushed the four images:
+#   1. staging gets that SHA,
+#   2. production waits for your approval (GitHub Environment "production",
+#      required reviewer) and then gets the same SHA,
+#   3. staging is stopped again, so it only runs while a release waits for you.
+#
+# By hand (Actions > Deploy > Run workflow): deploy any SHA to either
+# environment (this is also the rollback: deploy an earlier SHA), or stop staging.
+#
+# The job connects as cbdeploy, whose key only runs deploy.sh (forced command,
+# deploy/README.md step 5); the words sent are its arguments.
+# Secrets, in each of the GitHub Environments "staging" and "production":
+#   DEPLOY_HOST            the server's host name or address
+#   DEPLOY_SSH_KEY         the private half of the cbdeploy key
+#   DEPLOY_KNOWN_HOSTS     the server's host key line(s): ssh-keyscan -t ed25519 <host>
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["Docker build"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy or stop (stop applies to staging only)"
+        type: choice
+        options: [deploy, stop]
+        default: deploy
+      environment:
+        description: "Where"
+        type: choice
+        options: [staging, prod]
+        default: staging
+      sha:
+        description: "Full 40-character commit SHA whose images were published (deploy only)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Decides what to do and checks the input before anything reaches the server.
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      action: ${{ steps.pick.outputs.action }}
+      target: ${{ steps.pick.outputs.target }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          IN_ACTION: ${{ inputs.action }}
+          IN_ENV: ${{ inputs.environment }}
+          IN_SHA: ${{ inputs.sha }}
+        run: |
+          if [ "$EVENT" = "workflow_run" ]; then
+            action=release; target=staging; sha="$RUN_SHA"
+          else
+            action="$IN_ACTION"; target="$IN_ENV"; sha="$IN_SHA"
+          fi
+          case "$action:$target" in
+            release:staging|deploy:staging|deploy:prod|stop:staging) ;;
+            *) echo "::error::cannot $action $target"; exit 1 ;;
+          esac
+          if [ "$action" != stop ] && ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::the SHA must be the full 40-character commit id"; exit 1
+          fi
+          { echo "sha=$sha"; echo "action=$action"; echo "target=$target"; } >> "$GITHUB_OUTPUT"
+          echo "$action $target ${sha:-}" >> "$GITHUB_STEP_SUMMARY"
+
+  # A merge, or a manual staging deploy.
+  staging:
+    name: staging
+    # One at a time per environment; a deploy is never cancelled halfway. A
+    # release waiting for production approval does not hold up staging.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    needs: plan
+    if: needs.plan.outputs.target == 'staging' && needs.plan.outputs.action != 'stop'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://cocoach-staging.vkhod.dev
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - run: .github/scripts/remote.sh deploy staging "$SHA"
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+
+  # After a merge: the same SHA, once you approve it. By hand: right away
+  # after your approval (the Environment asks for it either way).
+  production:
+    name: production
+    # One at a time per environment; a deploy is never cancelled halfway. A
+    # release waiting for production approval does not hold up staging.
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    needs: [plan, staging]
+    if: >
+      always() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.action == 'release' && needs.staging.result == 'success') ||
+       (needs.plan.outputs.action == 'deploy' && needs.plan.outputs.target == 'prod'))
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://cocoach.vkhod.dev
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - run: .github/scripts/remote.sh deploy prod "$SHA"
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+
+  # Staging only runs while a release waits for approval: stopped after a
+  # release reaches production, or by hand.
+  stop-staging:
+    name: stop staging
+    # One at a time per environment; a deploy is never cancelled halfway. A
+    # release waiting for production approval does not hold up staging.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    needs: [plan, production]
+    if: >
+      always() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.action == 'release' && needs.production.result == 'success') ||
+       needs.plan.outputs.action == 'stop')
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - run: .github/scripts/remote.sh stop staging
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}

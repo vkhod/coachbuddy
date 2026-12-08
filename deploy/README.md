@@ -107,6 +107,35 @@ Run as your admin user. Nothing here touches the other projects except the one
    docker exec coachbuddy-prod-gateway-go-1 /app/gateway invite create -note "first coach"
    ```
 
+## Automatic deploys (step 4, `.github/workflows/deploy.yml`)
+
+After every merge to `main`, once the four `publish` jobs are green:
+
+1. **staging** gets that SHA (`cocoach-staging.vkhod.dev`);
+2. **production** waits for your approval in GitHub (the run shows "Review
+   deployments"), then gets the same SHA;
+3. staging is stopped again, so it only runs while a release waits for you.
+
+A newer merge deploys staging even while an older release still waits for
+approval; reject the older one in its run. A rejected release leaves staging
+running until the next release or a manual stop.
+
+By hand, Actions > Deploy > Run workflow: `deploy` any SHA to `staging` or
+`prod` (production still asks for approval; deploying an earlier SHA is the
+rollback), or `stop` staging.
+
+One-time setup in GitHub, Settings > Environments:
+
+- **production**: Required reviewers: you. Deployment branches: `main` only.
+- **staging**: Deployment branches: `main` only.
+- In **both**, three secrets:
+  - `DEPLOY_HOST`: the server's host name or address.
+  - `DEPLOY_SSH_KEY`: the private half of the `cbdeploy` key (step 5 above).
+  - `DEPLOY_KNOWN_HOSTS`: the server's host key, from
+    `ssh-keyscan -t ed25519 <host>`; the job refuses any other host key.
+
+The job connects as `cbdeploy`, so `deploy.sh` runs from `/opt/coachbuddy`.
+
 ## Everyday use
 
 By hand, as `cbdeploy` from `/opt/coachbuddy` (see step 8):
