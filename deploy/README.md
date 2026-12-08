@@ -132,7 +132,11 @@ One-time setup in GitHub, Settings > Environments:
   - `DEPLOY_HOST`: the server's host name or address.
   - `DEPLOY_SSH_KEY`: the private half of the `cbdeploy` key (step 5 above).
   - `DEPLOY_KNOWN_HOSTS`: the server's host key, from
-    `ssh-keyscan -t ed25519 <host>`; the job refuses any other host key.
+    `ssh-keyscan -t ed25519 <host>`; the job refuses any other host key. Only
+    the `ssh-ed25519 AAAA...` part is used, so the whole keyscan output, one
+    line with or without the host in front, all work. The job log prints the
+    key's `SHA256:` fingerprint; compare it with
+    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server.
 
 The job connects as `cbdeploy`, so `deploy.sh` runs from `/opt/coachbuddy`.
 

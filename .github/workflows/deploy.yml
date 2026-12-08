@@ -14,7 +14,8 @@
 # Secrets, in each of the GitHub Environments "staging" and "production":
 #   DEPLOY_HOST            the server's host name or address
 #   DEPLOY_SSH_KEY         the private half of the cbdeploy key
-#   DEPLOY_KNOWN_HOSTS     the server's host key line(s): ssh-keyscan -t ed25519 <host>
+#   DEPLOY_KNOWN_HOSTS     the server's host key: ssh-keyscan -t ed25519 <host> (only the
+#                          "ssh-ed25519 AAAA..." part is used)
 name: Deploy
 
 on:
