@@ -3,7 +3,8 @@
 #
 #   deploy.sh deploy <prod|staging> <40-character git SHA>
 #   deploy.sh stop   <prod|staging>     stop an environment (data volumes are kept)
-#   deploy.sh status <prod|staging>     the running SHA and the containers
+#   deploy.sh status <prod|staging>     the running SHA, the containers and the last backup
+#   deploy.sh backup <prod|staging>     dump Postgres and MongoDB into <env>/backups (Phase 6 step 5)
 #
 # The deploy workflow calls it over SSH as the deploy user, whose key in
 # authorized_keys is limited to this script:
@@ -17,6 +18,8 @@
 #   <env>/releases/<sha>/          compose.yml and compose.prod.yml of that commit
 #   <env>/current                  link to the running release
 #   <env>/deployed.log             one line per successful deploy: time and SHA
+#   <env>/backups/<UTC time>/      postgres.dump (pg_dump -Fc) and mongo.archive.gz
+#                                  (mongodump --archive --gzip); the last 14 are kept
 #
 # A deploy downloads the two compose files of the commit from GitHub, pulls the
 # images ghcr.io/vkhod/coachbuddy/<service>:<sha>, starts them and waits until
@@ -31,6 +34,7 @@ CB_ROOT="${CB_ROOT:-/opt/coachbuddy}"
 RAW_BASE="${CB_RAW_BASE:-https://raw.githubusercontent.com/$REPO}"
 WAIT_SECONDS="${CB_WAIT_SECONDS:-240}"
 KEEP=3
+KEEP_BACKUPS="${CB_KEEP_BACKUPS:-14}"
 
 log() { printf '[deploy] %s\n' "$*" >&2; }
 fail() { log "error: $*"; exit 1; }
@@ -40,6 +44,7 @@ usage() {
 usage: deploy.sh deploy <prod|staging> <git SHA>
        deploy.sh stop   <prod|staging>
        deploy.sh status <prod|staging>
+       deploy.sh backup <prod|staging>
 USAGE
   exit 2
 }
@@ -143,6 +148,49 @@ deploy() {
   prune
 }
 
+# backup dumps both databases of the running release. Each dump is written
+# under a temporary name and renamed only when it is complete, so a backup
+# folder either holds both files or is not there. The passwords stay inside
+# the containers (their own environment); nothing secret is on a command line.
+backup() {
+  local dir stamp out tmp
+  dir="$(current_release)"
+  [[ -n "$dir" ]] || fail "$ENV_NAME has never been deployed"
+  mkdir -p "$ENV_DIR/backups"
+  # Waits for a running deploy rather than dumping half-started databases.
+  exec 9>"$ENV_DIR/.lock"
+  flock -w 600 9 || fail "a deploy of $ENV_NAME has held the lock for 10 minutes"
+
+  umask 077
+  stamp="${CB_BACKUP_STAMP:-$(date -u +%Y-%m-%dT%H%M%SZ)}"   # CB_BACKUP_STAMP: tests only
+  out="$ENV_DIR/backups/$stamp"
+  tmp="$ENV_DIR/backups/.$stamp.partial"
+  [[ ! -e "$out" ]] || fail "$out already exists; try again in a second"
+  rm -rf "$tmp"
+  mkdir -p "$tmp"
+  log "dumping Postgres"
+  compose "$dir" exec -T postgres pg_dump -U coachbuddy -d coachbuddy -Fc >"$tmp/postgres.dump" \
+    || { rm -rf "$tmp"; fail "pg_dump failed"; }
+  log "dumping MongoDB"
+  # shellcheck disable=SC2016 # expanded by the shell inside the container
+  compose "$dir" exec -T mongodb sh -c \
+    'exec mongodump --quiet --archive --gzip -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' \
+    >"$tmp/mongo.archive.gz" || { rm -rf "$tmp"; fail "mongodump failed"; }
+  [[ -s "$tmp/postgres.dump" && -s "$tmp/mongo.archive.gz" ]] || { rm -rf "$tmp"; fail "a dump is empty"; }
+  mv -T "$tmp" "$out"
+  log "backup $out ($(du -sh "$out" | cut -f1))"
+
+  # Keep the newest $KEEP_BACKUPS (the names sort by time).
+  local old
+  while read -r old; do
+    rm -rf "$ENV_DIR/backups/$old" && log "removed old backup $old"
+  done < <(find "$ENV_DIR/backups" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort -r | tail -n +"$((KEEP_BACKUPS + 1))")
+}
+
+last_backup() {
+  find "$ENV_DIR/backups" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' 2>/dev/null | sort | tail -n 1
+}
+
 case "$ACTION" in
   deploy)
     [[ ${#ARGS[@]} -eq 3 ]] || usage
@@ -160,7 +208,13 @@ case "$ACTION" in
     dir="$(current_release)"
     [[ -n "$dir" ]] || fail "$ENV_NAME has never been deployed"
     echo "$ENV_NAME: $(basename "$dir")"
+    b="$(last_backup || true)"
+    echo "last backup: ${b:-none}"
     compose "$dir" ps
+    ;;
+  backup)
+    [[ ${#ARGS[@]} -eq 2 ]] || usage
+    backup
     ;;
   *)
     usage
