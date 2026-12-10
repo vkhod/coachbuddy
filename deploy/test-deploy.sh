@@ -19,6 +19,7 @@ case "$*" in
   *" up "*) for s in $FAKE_FAIL_SHAS; do [[ "$IMAGE_TAG" == "$s" ]] && exit 1; done ;;
   *" exec -T postgres "*) [[ -n "${FAKE_FAIL_DUMP:-}" ]] && exit 1; echo "pgdump" ;;
   *" exec -T mongodb "*) echo "mongodump" ;;
+  "run --rm"*) [[ -n "${FAKE_FAIL_RCLONE:-}" && "$*" == *" copy "* ]] && exit 1; true ;;
 esac
 exit 0
 SHIM
@@ -107,5 +108,17 @@ CB_BACKUP_STAMP=2026-12-08T030002Z run backup prod 2>/dev/null && no "a second b
 [[ -z "$(find "$CB_ROOT/prod/backups" -mindepth 2 -type d)" ]] || no "backups never nest"
 CB_BACKUP_STAMP=2026-12-08T030003Z SSH_ORIGINAL_COMMAND="backup prod" run 2>/dev/null || no "backup through the forced command"
 ok "backup"
+
+# 7. Off-server copy: only with an rclone.conf; a failed copy fails the run
+#    but keeps the backup on the server.
+grep -q "run --rm" "$FAKE_DOCKER_LOG" && no "no rclone without a config"
+mkdir -p "$CB_ROOT/.config/rclone" && touch "$CB_ROOT/.config/rclone/rclone.conf"
+: >"$FAKE_DOCKER_LOG"
+CB_BACKUP_STAMP=2026-12-08T040000Z run backup prod 2>/dev/null
+grep -q "run --rm --user .* -v $CB_ROOT/.config/rclone:/config/rclone -v $CB_ROOT/prod/backups/2026-12-08T040000Z:/data:ro rclone/rclone:[0-9.]* copy --retries 3 /data cbbackup:coachbuddy-backups/prod/2026-12-08T040000Z" "$FAKE_DOCKER_LOG" || no "rclone copy"
+grep -q "rclone/rclone:[0-9.]* delete --min-age 30d cbbackup:coachbuddy-backups/prod$" "$FAKE_DOCKER_LOG" || no "old off-server copies removed"
+FAKE_FAIL_RCLONE=1 CB_BACKUP_STAMP=2026-12-08T040001Z run backup prod 2>/dev/null && no "a failed copy must exit non-zero"
+[[ -s "$CB_ROOT/prod/backups/2026-12-08T040001Z/postgres.dump" ]] || no "the local backup is kept when the copy fails"
+ok "off-server copy"
 
 echo "$pass passed"
