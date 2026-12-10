@@ -18,6 +18,9 @@ type route struct {
 func publicRoutes(api *handlers.APIHandler) []route {
 	return []route{
 		{"GET /health", api.Health},
+		// The same check under /api/, the only path Caddy passes to the
+		// gateway, for the uptime check (.github/workflows/uptime.yml).
+		{"GET /api/v1/health", api.Health},
 		{"POST /api/v1/auth/register", api.Register},
 		{"POST /api/v1/auth/login", api.Login},
 		{"POST /api/v1/auth/logout", api.Logout},
