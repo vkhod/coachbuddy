@@ -4,6 +4,8 @@
 
 Architecture & System Design documentation: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
+Running it for your box on your own server: [docs/INSTALL.md](docs/INSTALL.md) (requirements, settings, HTTPS, first coach, backups, privacy).
+
 ---
 
 ## Polyglot Technology Stack
