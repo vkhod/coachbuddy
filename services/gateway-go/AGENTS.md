@@ -30,7 +30,7 @@ This directory contains `gateway-go` (`:8080`), the Go 1.27 API Gateway, JWT Aut
    - If `agents-python` or `mcp-rust` is unreachable or returns an error, return the error to the client (for example `502` with a clear message). Never build or substitute plan content in the gateway.
    - Postgres, MongoDB and Redis are required in every environment. A database error is returned (500, or 503 for the event stream), never replaced by in-memory data. The only in-memory store is the fake in `internal/handlers/fake_store_test.go`.
    - The QR code comes only from mcp-rust (`/tools/qr`). If it fails, creating a share link answers 502 and saves nothing.
-   - `GET /health` checks Postgres, MongoDB, Redis and mcp-rust and answers 503 if any is down. The body names the failing dependency; the reason goes to the log only.
+   - `GET /health` checks Postgres, MongoDB, Redis and mcp-rust and answers 503 if any is down. The body names the failing dependency; the reason goes to the log only. `GET /api/v1/health` is the same handler under `/api/`, the only path Caddy passes on, for the uptime check (`.github/workflows/uptime.yml`).
    - Handlers depend on the `handlers.Store` interface, implemented by `*store.DataStore`. The test fake (`fake_store_test.go`) can fail per call: `fail`, `createPlanErr`, `savePlanErr`, `eventsErr`, `pingErrs`.
    - MongoDB decodes nested documents as `primitive.M` / `primitive.A`, which fail a `.(map[string]interface{})` assertion. Pass every document read from MongoDB through `plainDoc` (`internal/store/store.go`) first.
    - The generated Go request types do not reject unknown fields; handlers that decode a contract request add a strict decode.

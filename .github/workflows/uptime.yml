@@ -1,0 +1,46 @@
+# External uptime check (Phase 6 step 5; D8: no error tracker for now).
+# Every 15 minutes GitHub calls production from outside the server:
+#   - the web app answers 200,
+#   - /api/v1/health answers 200 (gateway, Postgres, MongoDB, Redis and
+#     mcp-rust all up; 503 names the one that is down).
+# Three tries over about two minutes, so a deploy's restart does not count.
+# A failed run is a red run: GitHub emails and notifies the repository owner.
+# GitHub runs schedules late at busy times, and pauses them after 60 days
+# without a commit to the repository; Actions > Uptime > Enable workflow
+# turns it back on.
+name: Uptime
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: production is up
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE: https://cocoach.vkhod.dev
+    steps:
+      - name: Web app and API health
+        run: |
+          check() {
+            local url="$1" code
+            code="$(curl -s -o body.txt -w '%{http_code}' --max-time 15 "$url" || true)"
+            if [ "$code" = 200 ]; then echo "ok   $url"; return 0; fi
+            echo "fail $url: HTTP ${code:-no answer} $(head -c 300 body.txt 2>/dev/null | tr -s "\n" " ")"
+            return 1
+          }
+          for try in 1 2 3; do
+            if check "$SITE/" && check "$SITE/api/v1/health"; then exit 0; fi
+            [ "$try" = 3 ] || sleep 45
+          done
+          echo "::error::$SITE is down or unhealthy (3 tries)"
+          exit 1

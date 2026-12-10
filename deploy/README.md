@@ -191,6 +191,19 @@ taken with, or the stored API keys cannot be read (coaches add them again).
 Restoring prod's backup into staging works the same way with `staging` in the
 paths and project name; stored keys are then unreadable there, by design.
 
+## Monitoring (step 5)
+
+No error tracker for now (D8). Each service's logs rotate at 10 MB × 3
+(`compose.yml`); read them with `docker logs coachbuddy-prod-<service>-1`.
+
+`.github/workflows/uptime.yml` checks production from outside every 15
+minutes: the web app and `/api/v1/health` (gateway, the three databases and
+mcp-rust) must answer 200, with three tries over two minutes so a deploy does
+not count. A failure is a red run in Actions, and GitHub emails and notifies
+you (scheduled runs notify the person who last changed the schedule line).
+GitHub pauses schedules after 60 days without a commit; Actions > Uptime >
+Enable workflow resumes it. Actions > Uptime > Run workflow checks now.
+
 ## Everyday use
 
 By hand, as `cbdeploy` from `/opt/coachbuddy` (see step 8):
