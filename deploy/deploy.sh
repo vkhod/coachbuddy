@@ -20,6 +20,8 @@
 #   <env>/deployed.log             one line per successful deploy: time and SHA
 #   <env>/backups/<UTC time>/      postgres.dump (pg_dump -Fc) and mongo.archive.gz
 #                                  (mongodump --archive --gzip); the last 14 are kept
+#   .config/rclone/rclone.conf     optional: remote "cbbackup" (Google Drive); when it is
+#                                  there, each backup is also copied off the server
 #
 # A deploy downloads the two compose files of the commit from GitHub, pulls the
 # images ghcr.io/vkhod/coachbuddy/<service>:<sha>, starts them and waits until
@@ -35,6 +37,9 @@ RAW_BASE="${CB_RAW_BASE:-https://raw.githubusercontent.com/$REPO}"
 WAIT_SECONDS="${CB_WAIT_SECONDS:-240}"
 KEEP=3
 KEEP_BACKUPS="${CB_KEEP_BACKUPS:-14}"
+RCLONE_IMAGE="rclone/rclone:1.76.0"
+RCLONE_DIR="$CB_ROOT/.config/rclone"
+OFFSITE_KEEP_DAYS=30
 
 log() { printf '[deploy] %s\n' "$*" >&2; }
 fail() { log "error: $*"; exit 1; }
@@ -185,6 +190,30 @@ backup() {
   while read -r old; do
     rm -rf "$ENV_DIR/backups/$old" && log "removed old backup $old"
   done < <(find "$ENV_DIR/backups" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort -r | tail -n +"$((KEEP_BACKUPS + 1))")
+
+  if [[ -f "$RCLONE_DIR/rclone.conf" ]]; then
+    offsite "$out" "$stamp"
+  else
+    log "no $RCLONE_DIR/rclone.conf: off-server copy skipped"
+  fi
+}
+
+# offsite copies one backup folder to cbbackup:coachbuddy-backups/<env>/<time>
+# and removes copies there older than $OFFSITE_KEEP_DAYS days. rclone runs in
+# its own container as the deploy user; it may refresh the token in rclone.conf.
+offsite() {
+  local src="$1" stamp="$2" remote="cbbackup:coachbuddy-backups/$ENV_NAME"
+  rclone_run() {
+    docker run --rm --user "$(id -u):$(id -g)" -v "$RCLONE_DIR:/config/rclone" \
+      -v "$src:/data:ro" "$RCLONE_IMAGE" "$@"
+  }
+  log "copying to $remote/$stamp"
+  rclone_run copy --retries 3 /data "$remote/$stamp" \
+    || fail "the off-server copy failed (the backup on the server is kept)"
+  if ! { rclone_run delete --min-age "${OFFSITE_KEEP_DAYS}d" "$remote" &&
+    rclone_run rmdirs --leave-root "$remote"; }; then
+    log "warning: could not remove old off-server copies"
+  fi
 }
 
 last_backup() {

@@ -168,7 +168,46 @@ One-time setup on the server (as your admin user):
    sudo -u cbdeploy bin/deploy.sh status prod | head -2
    ```
 
-Off the server: decision D7 (see the plan).
+### Off the server: Google Drive (D7)
+
+When `/opt/coachbuddy/.config/rclone/rclone.conf` exists, each backup is also
+copied to your Google Drive, folder `coachbuddy-backups/<env>/<UTC time>/`, by
+rclone running in its own container (`rclone/rclone`, pinned in `deploy.sh`).
+Copies older than 30 days are removed there. rclone gets the `drive.file`
+scope: it sees only the files it created, not the rest of your Drive. If the
+copy fails, the run fails (cron's `backup.log` says why) and the backup on the
+server is kept. Without the file, backups stay on the server only.
+
+One-time setup:
+
+1. **On a computer with a browser** (Windows: `winget install Rclone.Rclone`,
+   then open a new PowerShell): sign in to Google and copy the token it prints,
+   the whole `{"access_token":...}` line:
+   ```bash
+   rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ=="
+   ```
+   (The quoted text is `{"scope":"drive.file"}` in base64.)
+2. **On the server**, create the config, readable only by `cbdeploy`:
+   ```bash
+   sudo install -d -o cbdeploy -g cbdeploy -m 700 /opt/coachbuddy/.config /opt/coachbuddy/.config/rclone
+   sudo install -o cbdeploy -g cbdeploy -m 600 /dev/null /opt/coachbuddy/.config/rclone/rclone.conf
+   sudoedit /opt/coachbuddy/.config/rclone/rclone.conf
+   ```
+   with these four lines, the token from step 1 after `token = `:
+   ```ini
+   [cbbackup]
+   type = drive
+   scope = drive.file
+   token = {"access_token":"...","token_type":"Bearer","refresh_token":"...","expiry":"..."}
+   ```
+3. **On the server**, a backup now, then look for `coachbuddy-backups` in Drive:
+   ```bash
+   cd /opt/coachbuddy && sudo -u cbdeploy bin/deploy.sh backup prod
+   ```
+   It ends with `copying to cbbackup:coachbuddy-backups/prod/...`.
+
+To restore from Drive, download the folder to `/opt/coachbuddy/prod/backups/`
+and follow "Restore".
 
 ### Restore
 
