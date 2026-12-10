@@ -17,6 +17,8 @@ case "$*" in
   "image ls"*) cat "$FAKE_IMAGES" ;;
   "image rm "*) echo "${*: -1}" >>"$FAKE_REMOVED" ;;
   *" up "*) for s in $FAKE_FAIL_SHAS; do [[ "$IMAGE_TAG" == "$s" ]] && exit 1; done ;;
+  *" exec -T postgres "*) [[ -n "${FAKE_FAIL_DUMP:-}" ]] && exit 1; echo "pgdump" ;;
+  *" exec -T mongodb "*) echo "mongodump" ;;
 esac
 exit 0
 SHIM
@@ -80,5 +82,30 @@ grep -q "IMAGE_TAG=$D compose -p coachbuddy-staging .* down$" "$FAKE_DOCKER_LOG"
 [[ "$(run status staging 2>/dev/null | head -1)" == "staging: $D" ]] || no "status"
 grep -q " down -v" "$FAKE_DOCKER_LOG" && no "stop must keep the volumes"
 ok "stop and status"
+
+# 6. Backups: both dumps in one timestamped folder, a failed dump leaves
+#    nothing behind, only the newest 14 are kept, status shows the last one.
+: >"$FAKE_DOCKER_LOG"
+CB_BACKUP_STAMP=2026-12-08T030000Z run backup prod 2>/dev/null
+b="$(find "$CB_ROOT/prod/backups" -mindepth 1 -maxdepth 1 -type d -name '20*')"
+[[ "$(wc -l <<<"$b")" == 1 ]] || no "one backup folder"
+[[ "$(cat "$b/postgres.dump")" == pgdump && "$(cat "$b/mongo.archive.gz")" == mongodump ]] || no "both dumps written"
+[[ "$(stat -c %a "$b")" == 700 && "$(stat -c %a "$b/postgres.dump")" == 600 ]] || no "backups readable only by the deploy user"
+grep -q "IMAGE_TAG=$E compose -p coachbuddy-prod .* exec -T postgres pg_dump -U coachbuddy -d coachbuddy -Fc" "$FAKE_DOCKER_LOG" || no "pg_dump call"
+# shellcheck disable=SC2016 # the literal text that reaches the container
+grep -q 'exec -T mongodb sh -c exec mongodump .*-p "$MONGO_INITDB_ROOT_PASSWORD"' "$FAKE_DOCKER_LOG" || no "mongodump reads its password inside the container"
+[[ "$(run status prod 2>/dev/null | sed -n 2p)" == "last backup: $(basename "$b")" ]] || no "status shows the last backup"
+FAKE_FAIL_DUMP=1 CB_BACKUP_STAMP=2026-12-08T030001Z run backup prod 2>/dev/null && no "a failed dump must exit non-zero"
+[[ -z "$(find "$CB_ROOT/prod/backups" -mindepth 1 -maxdepth 1 -name '.*')" ]] || no "no partial folder left"
+[[ "$(find "$CB_ROOT/prod/backups" -mindepth 1 -maxdepth 1 -type d | wc -l)" == 1 ]] || no "failed backup added a folder"
+# With the two 2026 ones, the newest 14 are those and 2020-01-09 to 20.
+for d in $(seq -w 1 20); do mkdir -p "$CB_ROOT/prod/backups/2020-01-${d}T000000Z"; done
+CB_BACKUP_STAMP=2026-12-08T030002Z run backup prod 2>/dev/null
+[[ "$(find "$CB_ROOT/prod/backups" -mindepth 1 -maxdepth 1 -type d | wc -l)" == 14 ]] || no "14 backups kept"
+[[ -d "$b" && ! -d "$CB_ROOT/prod/backups/2020-01-08T000000Z" && -d "$CB_ROOT/prod/backups/2020-01-09T000000Z" ]] || no "the oldest are removed"
+CB_BACKUP_STAMP=2026-12-08T030002Z run backup prod 2>/dev/null && no "a second backup with the same time must fail"
+[[ -z "$(find "$CB_ROOT/prod/backups" -mindepth 2 -type d)" ]] || no "backups never nest"
+CB_BACKUP_STAMP=2026-12-08T030003Z SSH_ORIGINAL_COMMAND="backup prod" run 2>/dev/null || no "backup through the forced command"
+ok "backup"
 
 echo "$pass passed"

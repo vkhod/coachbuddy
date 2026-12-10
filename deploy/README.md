@@ -140,13 +140,65 @@ One-time setup in GitHub, Settings > Environments:
 
 The job connects as `cbdeploy`, so `deploy.sh` runs from `/opt/coachbuddy`.
 
+## Backups (step 5)
+
+`deploy.sh backup prod` dumps both databases of the running release into
+`/opt/coachbuddy/prod/backups/<UTC time>/`: `postgres.dump` (`pg_dump -Fc`) and
+`mongo.archive.gz` (`mongodump --archive --gzip`, every database). Redis holds
+only rate-limit counters and is not backed up. A dump that fails leaves no
+folder behind; the newest 14 are kept; `deploy.sh status prod` shows the last
+one. A backup waits for a running deploy to finish. The files are readable only
+by `cbdeploy`.
+
+One-time setup on the server (as your admin user):
+
+1. Install the `deploy.sh` that has `backup` (step 3's download, with the SHA
+   of the merge that added it; compare the hash with the one in that pull
+   request).
+2. Run it every night at 03:17 server time, as `cbdeploy`:
+   ```bash
+   echo '17 3 * * * /opt/coachbuddy/bin/deploy.sh backup prod >>/opt/coachbuddy/prod/backup.log 2>&1' \
+     | sudo crontab -u cbdeploy -
+   sudo crontab -u cbdeploy -l
+   ```
+   (This replaces any other cron lines of `cbdeploy`; it has none otherwise.)
+3. Take the first one by hand and check it:
+   ```bash
+   cd /opt/coachbuddy && sudo -u cbdeploy bin/deploy.sh backup prod
+   sudo -u cbdeploy bin/deploy.sh status prod | head -2
+   ```
+
+Off the server: decision D7 (see the plan).
+
+### Restore
+
+Into the running environment (here `prod`), replacing what is there. Stop the
+gateway first so nothing writes meanwhile, and start it again afterwards:
+
+```bash
+cd /opt/coachbuddy
+E=/opt/coachbuddy/prod; R="$(readlink -f "$E/current")"
+B="$E/backups/<UTC time>"
+C="sudo -u cbdeploy env IMAGE_TAG=$(basename "$R") docker compose -p coachbuddy-prod --project-directory $R --env-file $E/.env -f $R/compose.yml -f $R/compose.prod.yml"
+$C stop gateway-go agents-python
+$C exec -T postgres pg_restore -U coachbuddy -d coachbuddy --clean --if-exists --no-owner <"$B/postgres.dump"
+$C exec -T mongodb sh -c 'exec mongorestore --quiet --archive --gzip --drop -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' <"$B/mongo.archive.gz"
+$C start gateway-go agents-python
+```
+
+The `MASTER_ENCRYPTION_KEY_HEX` of the `.env` must be the one the backup was
+taken with, or the stored API keys cannot be read (coaches add them again).
+Restoring prod's backup into staging works the same way with `staging` in the
+paths and project name; stored keys are then unreadable there, by design.
+
 ## Everyday use
 
 By hand, as `cbdeploy` from `/opt/coachbuddy` (see step 8):
 
 ```bash
 deploy.sh deploy prod <SHA>     # also how to roll back: deploy an earlier SHA
-deploy.sh status prod
+deploy.sh status prod           # also the last backup
+deploy.sh backup prod           # a backup now (also runs nightly)
 deploy.sh stop staging          # data volumes are kept
 ```
 
